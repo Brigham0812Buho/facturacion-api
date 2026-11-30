@@ -36,12 +36,15 @@ GO
 INSERT INTO dbo.InvoiceSeries (Series, LastNumber)
 SELECT
     t.SeriesPrefix,
-    ISNULL((
-        SELECT MAX(TRY_CAST(SUBSTRING(i.InvoiceNumber, LEN(t.SeriesPrefix) + 2, 20) AS INT))
-        FROM dbo.Invoices i
-        WHERE i.InvoiceNumber LIKE t.SeriesPrefix + '-%'
-    ), 0)
+    ISNULL(m.UltimoNumero, 0)
 FROM dbo.InvoiceTypes t
+OUTER APPLY (
+    -- El agregado solo usa columnas de Invoices (SQL Server no permite
+    -- mezclar referencias externas dentro de MAX: error 8124).
+    SELECT MAX(TRY_CAST(SUBSTRING(i.InvoiceNumber, CHARINDEX('-', i.InvoiceNumber) + 1, 20) AS INT)) AS UltimoNumero
+    FROM dbo.Invoices i
+    WHERE i.InvoiceNumber LIKE t.SeriesPrefix + '-%'
+) m
 WHERE t.SeriesPrefix IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM dbo.InvoiceSeries s WHERE s.Series = t.SeriesPrefix);
 GO

@@ -145,35 +145,48 @@ exoneradas y con ICBPER fueron aceptadas (código 0).
 así que facturas con ISC > 0 pueden ser rechazadas; no hay notas de
 crédito/débito, comunicación de baja ni consulta de CDR (`getStatusCdr`).
 
-## Punto de integración con el futuro servicio de Almacenes (Java)
+## Integración con el servicio de Almacén
 
-Dentro del mini-ERP, Facturación y Almacenes son servicios separados.
-Hoy, `Producto` vive completo aquí (incluyendo `stock`) porque es lo
-mínimo que necesita Facturación para funcionar mientras Almacenes no
-existe. El gancho para conectarlos ya está en el esquema y en el
-dominio:
+`GET /productos` (el catálogo para facturar) usa el servicio de Almacén
+cuando `ALMACEN_URL` está configurada:
 
-- **`Products.AlmacenProductoRef`** (columna SQL, agregada en
-  `04_alter_missing_columns.sql`) / **`Producto.almacen_producto_ref`**
-  (dominio Python): referencia al id/código de ese mismo producto en el
-  servicio de Almacenes. Vacía mientras Almacenes no exista.
-- **`POST /productos/{id}/ajustar-stock`**: hoy es un ajuste manual
-  (ingreso, merma, corrección) porque Facturación es dueña de su propio
-  stock local. Cuando el servicio de Almacenes esté levantado, lo
-  natural es que Facturación deje de ser la fuente de verdad de stock:
-  este endpoint pasaría a ser interno (sincronización/webhook desde
-  Almacenes) en vez de un ajuste manual.
-- Cuando llegue ese momento, crear un producto "jalando desde
-  Almacenes" debería rellenar `almacen_producto_ref` y copiar solo lo
-  que Facturación necesita para emitir comprobantes (descripción,
-  precio, tasas tributarias) — el resto (ubicación en almacén, stock
-  mínimo, proveedores) se queda del lado de Java.
-- La comunicación entre ambos servicios (REST síncrono, cola de
-  mensajes, etc.) todavía no está definida — se decide cuando el
-  servicio de Almacenes exista.
+1. Pide `GET {ALMACEN_URL}/productos` (timeout `ALMACEN_TIMEOUT`, 3 s por defecto).
+2. Cada producto se **enlaza** con su fila local por `AlmacenProductoRef`
+   (o por SKU la primera vez) o se **crea** si no existe, con IGV gravado por
+   defecto. Esto es necesario porque `sp_CrearFactura` trabaja con el id, los
+   impuestos y el stock locales. El nombre, precio, stock y estado activo se
+   actualizan desde Almacén; los cambios de stock quedan en
+   `StockMovementLog` con motivo `SYNC_ALMACEN`.
+3. Devuelve solo los productos de Almacén.
 
-No hay nada más que construir de este lado todavía — es intencional
-dejarlo así hasta que el servicio de Almacenes exista.
+Si Almacén no está configurado, falla o responde algo inválido, se devuelve
+la tabla local `dbo.Products` tal cual. El header `X-Catalogo-Origen`
+(`almacen` | `local`) indica cuál se usó, y cada producto trae `origen`.
+Un SKU que ya está enlazado a otro producto de Almacén no se sobrescribe
+(se registra un aviso en el log).
+
+### Contrato que debe implementar el servicio de Almacén
+
+```
+GET {ALMACEN_URL}/productos
+Header: X-API-Key: {ALMACEN_API_KEY}     (si se configura)
+
+200 OK
+[
+  {"id": "A-1", "sku": "SKU-001", "nombre": "Cuaderno A4", "precio": 8.50,
+   "stock": 40, "activo": true}
+]
+```
+
+- `id`, `sku` y `nombre` son obligatorios; los productos sin ellos se descartan.
+- `precio` (sin IGV) y `stock` son numéricos; `activo` es opcional (por defecto `true`).
+- También se aceptan `{"items": [...]}` o `{"data": [...]}`, y los alias
+  `ref`/`codigo`/`descripcion`.
+
+**Pendiente:** hoy Facturación descuenta su stock local al vender, pero
+Almacén no se entera; la siguiente lectura del catálogo vuelve a copiar el
+stock de Almacén. Cuando exista el servicio, Facturación debería avisarle
+cada venta (p. ej. `POST {ALMACEN_URL}/movimientos` o una cola de mensajes).
 
 ## Requisitos en Windows
 

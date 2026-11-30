@@ -98,3 +98,8 @@ JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
 # (solo llamadas servidor-a-servidor o desde el mismo origen).
 CORS_ORIGINS: list[str] = _parse_origins(os.getenv("CORS_ORIGINS"))
 TAX_IGV_RATE: str = os.getenv("TAX_IGV_RATE", "0.18")
+
+# Servicio de Almacén (catálogo y stock). Vacío = se usa solo dbo.Products.
+ALMACEN_URL: str | None = (os.getenv("ALMACEN_URL") or "").strip() or None
+ALMACEN_API_KEY: str | None = (os.getenv("ALMACEN_API_KEY") or "").strip() or None
+ALMACEN_TIMEOUT: float = float(os.getenv("ALMACEN_TIMEOUT", "3"))

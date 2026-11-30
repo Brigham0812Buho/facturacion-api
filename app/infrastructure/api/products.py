@@ -1,9 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
+
+from app import config
+from app.domain.ports.almacen_port import AlmacenPort
+from app.domain.services.catalogo_service import listar_catalogo
+from app.infrastructure.almacen.cliente_http import AlmacenHttp, AlmacenNoConfigurado
 
 from app.domain.ports.producto_port import ProductoRepository
 from app.domain.services.producto_service import (
-    ajustar_stock, create_producto, get_producto, list_productos,
+    ajustar_stock, create_producto, get_producto,
 )
 from app.infrastructure.db.database import get_db
 from app.infrastructure.repositories.producto_repo import SQLAlchemyProductoRepo
@@ -14,6 +19,12 @@ router = APIRouter()
 
 def get_producto_repo(db: Session = Depends(get_db)) -> ProductoRepository:
     return SQLAlchemyProductoRepo(db)
+
+
+def get_almacen() -> AlmacenPort:
+    if not config.ALMACEN_URL:
+        return AlmacenNoConfigurado()
+    return AlmacenHttp(config.ALMACEN_URL, config.ALMACEN_API_KEY, config.ALMACEN_TIMEOUT)
 
 
 @router.post("", response_model=ProductoOut, status_code=201)
@@ -34,8 +45,21 @@ def crear_producto(payload: ProductoCreate, repo: ProductoRepository = Depends(g
 
 
 @router.get("", response_model=list[ProductoOut])
-def listar_productos(repo: ProductoRepository = Depends(get_producto_repo)):
-    return list_productos(repo)
+def listar_productos(
+    response: Response,
+    repo: ProductoRepository = Depends(get_producto_repo),
+    almacen: AlmacenPort = Depends(get_almacen),
+):
+    """
+    Catálogo para facturar. Si el servicio de Almacén (ALMACEN_URL) responde,
+    devuelve sus productos, enlazados/creados en la tabla local (stock, precio
+    y nombre se actualizan desde Almacén). Si no está configurado o falla,
+    devuelve la tabla local. El header `X-Catalogo-Origen` dice cuál se usó
+    (`almacen` | `local`) y cada producto trae `origen`.
+    """
+    catalogo = listar_catalogo(repo, almacen)
+    response.headers["X-Catalogo-Origen"] = catalogo.origen
+    return catalogo.productos
 
 
 @router.get("/{producto_id}", response_model=ProductoOut)

@@ -18,6 +18,17 @@ class ProductoRepository(ABC):
     def get_by_codigo(self, codigo: str) -> Optional[Producto]: ...
 
     @abstractmethod
+    def get_by_almacen_ref(self, ref: str) -> Optional[Producto]: ...
+
+    @abstractmethod
+    def actualizar_desde_almacen(self, producto: Producto, motivo_stock: str) -> Producto:
+        """
+        Guarda ref, descripción, precio, stock y estado activo del producto.
+        Si el stock cambia, registra el movimiento con `motivo_stock`.
+        """
+        ...
+
+    @abstractmethod
     def ajustar_stock(self, producto_id: int, delta: int, motivo: str) -> Producto:
         """
         Ajuste manual de stock (ingreso/merma) mientras no exista el módulo de Almacenes.

@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, computed_field, field_validator
 
 Money = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 
@@ -77,6 +77,11 @@ class ProductoOut(BaseModel):
     icbper_unit: Money
     icbper_gravado: int
     almacen_producto_ref: Optional[str] = None
+
+    @computed_field(description="'almacen' si está enlazado al servicio de Almacén, si no 'local'")
+    @property
+    def origen(self) -> str:
+        return "almacen" if self.almacen_producto_ref else "local"
 
 
 class AjusteStock(_Entrada):

@@ -58,6 +58,26 @@ class SQLAlchemyProductoRepo(ProductoRepository):
         r = self.db.query(ORMProducto).filter(ORMProducto.codigo == codigo).first()
         return self._to_entity(r) if r else None
 
+    def get_by_almacen_ref(self, ref: str):
+        r = self.db.query(ORMProducto).filter(ORMProducto.almacen_producto_ref == ref).first()
+        return self._to_entity(r) if r else None
+
+    def actualizar_desde_almacen(self, producto: Producto, motivo_stock: str) -> Producto:
+        r = self.db.query(ORMProducto).filter(ORMProducto.id == producto.id).with_for_update().first()
+        if r is None:
+            raise ProductoNotFoundError(f"Producto {producto.id} no encontrado")
+        delta = producto.stock - r.stock
+        r.almacen_producto_ref = producto.almacen_producto_ref
+        r.descripcion = producto.descripcion
+        r.precio = producto.precio
+        r.stock = producto.stock
+        r.activo = bool(producto.activo)
+        if delta:
+            self.db.add(StockMovement(producto_id=r.id, factura_id=None, cantidad_cambio=delta, motivo=motivo_stock))
+        self.db.commit()
+        self.db.refresh(r)
+        return self._to_entity(r)
+
     def ajustar_stock(self, producto_id: int, delta: int, motivo: str) -> Producto:
         """
         Ajuste manual (ingreso de mercadería, merma, corrección) mientras no

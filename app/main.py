@@ -40,6 +40,7 @@ if config.CORS_ORIGINS:
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+        expose_headers=["X-Catalogo-Origen"],
     )
 
 register_exception_handlers(app)
