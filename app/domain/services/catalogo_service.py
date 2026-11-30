@@ -71,15 +71,9 @@ def _sincronizar_uno(repo: ProductoRepository, a: ProductoAlmacen) -> Producto:
     return repo.actualizar_desde_almacen(actualizado, MOTIVO_SYNC)
 
 
-def listar_catalogo(repo: ProductoRepository, almacen: AlmacenPort) -> Catalogo:
-    if not almacen.configurado:
-        return Catalogo(repo.list(), OrigenCatalogo.LOCAL, "Almacén no configurado: catálogo local")
-    try:
-        externos = almacen.listar_productos()
-    except AlmacenNoDisponibleError as e:
-        logger.warning("Usando catálogo local: %s", e)
-        return Catalogo(repo.list(), OrigenCatalogo.LOCAL, "Almacén no respondió: catálogo local")
-
+def _desde(repo: ProductoRepository, almacen: AlmacenPort, origen: str) -> Catalogo:
+    """Sincroniza el catálogo de `almacen` en dbo.Products (lanza AlmacenNoDisponibleError)."""
+    externos = almacen.listar_productos()
     conflictos = []
     for a in externos:
         try:
@@ -91,4 +85,31 @@ def listar_catalogo(repo: ProductoRepository, almacen: AlmacenPort) -> Catalogo:
     refs = {a.ref for a in externos}
     productos = [p for p in repo.list() if p.almacen_producto_ref in refs]
     aviso = f"{len(conflictos)} producto(s) de Almacén con conflicto de SKU" if conflictos else None
-    return Catalogo(productos, OrigenCatalogo.ALMACEN, aviso)
+    return Catalogo(productos, origen, aviso)
+
+
+def _origen(almacen: AlmacenPort) -> str:
+    return OrigenCatalogo.ALMACEN_MOCK if getattr(almacen, "simulado", False) else OrigenCatalogo.ALMACEN
+
+
+def listar_catalogo(repo: ProductoRepository, almacen: AlmacenPort,
+                    respaldo: AlmacenPort | None = None) -> Catalogo:
+    """
+    `respaldo`: catálogo alternativo (p. ej. el almacén simulado) si `almacen`
+    no responde. Sin respaldo, se usa la tabla local.
+    """
+    if not almacen.configurado:
+        return Catalogo(repo.list(), OrigenCatalogo.LOCAL, "Almacén no configurado: catálogo local")
+    try:
+        return _desde(repo, almacen, _origen(almacen))
+    except AlmacenNoDisponibleError as e:
+        logger.warning("Almacén no disponible: %s", e)
+
+    if respaldo is not None:
+        try:
+            catalogo = _desde(repo, respaldo, _origen(respaldo))
+            catalogo.aviso = "Almacén no respondió: catálogo del almacén simulado"
+            return catalogo
+        except AlmacenNoDisponibleError as e:
+            logger.warning("Respaldo de Almacén no disponible: %s", e)
+    return Catalogo(repo.list(), OrigenCatalogo.LOCAL, "Almacén no respondió: catálogo local")

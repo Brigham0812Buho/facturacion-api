@@ -91,7 +91,8 @@ def registrar_venta_en_almacen(repo: ProductoRepository, almacen: AlmacenPort,
     except AlmacenRechazoError as e:
         logger.error("Almacén rechazó la venta %s (%s): %s", referencia, e.codigo, e)
         return ResultadoVentaAlmacen(EstadoVentaAlmacen.RECHAZADA, f"{e.codigo}: {e}")
-    return ResultadoVentaAlmacen(EstadoVentaAlmacen.REGISTRADA, f"Stock descontado en Almacén ({referencia})")
+    donde = "el almacén simulado" if getattr(almacen, "simulado", False) else "Almacén"
+    return ResultadoVentaAlmacen(EstadoVentaAlmacen.REGISTRADA, f"Stock descontado en {donde} ({referencia})")
 
 
 def registrar_y_guardar(productos: ProductoRepository, almacen: AlmacenPort,

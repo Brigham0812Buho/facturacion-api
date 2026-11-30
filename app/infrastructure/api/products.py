@@ -5,6 +5,7 @@ from app import config
 from app.domain.ports.almacen_port import AlmacenPort
 from app.domain.services.catalogo_service import listar_catalogo
 from app.infrastructure.almacen.cliente_http import AlmacenHttp, AlmacenNoConfigurado
+from app.infrastructure.almacen.memoria import almacen_simulado
 
 from app.domain.ports.producto_port import ProductoRepository
 from app.domain.services.producto_service import (
@@ -22,9 +23,18 @@ def get_producto_repo(db: Session = Depends(get_db)) -> ProductoRepository:
 
 
 def get_almacen() -> AlmacenPort:
-    if not config.ALMACEN_URL:
-        return AlmacenNoConfigurado()
-    return AlmacenHttp(config.ALMACEN_URL, config.ALMACEN_API_KEY, config.ALMACEN_TIMEOUT)
+    if config.ALMACEN_MODO == "mock":
+        return almacen_simulado()
+    if config.ALMACEN_MODO == "http":
+        return AlmacenHttp(config.ALMACEN_URL, config.ALMACEN_API_KEY, config.ALMACEN_TIMEOUT)
+    return AlmacenNoConfigurado()
+
+
+def get_almacen_respaldo() -> AlmacenPort | None:
+    """Catálogo de respaldo cuando el Almacén real no responde (solo modo http)."""
+    if config.ALMACEN_MODO == "http" and config.ALMACEN_RESPALDO == "mock":
+        return almacen_simulado()
+    return None
 
 
 @router.post("", response_model=ProductoOut, status_code=201)
@@ -49,15 +59,17 @@ def listar_productos(
     response: Response,
     repo: ProductoRepository = Depends(get_producto_repo),
     almacen: AlmacenPort = Depends(get_almacen),
+    respaldo: AlmacenPort | None = Depends(get_almacen_respaldo),
 ):
     """
     Catálogo para facturar. Si el servicio de Almacén (ALMACEN_URL) responde,
     devuelve sus productos, enlazados/creados en la tabla local (stock, precio
     y nombre se actualizan desde Almacén). Si no está configurado o falla,
-    devuelve la tabla local. El header `X-Catalogo-Origen` dice cuál se usó
-    (`almacen` | `local`) y cada producto trae `origen`.
+    devuelve la tabla local (o el almacén simulado si ALMACEN_RESPALDO=mock).
+    El header `X-Catalogo-Origen` dice cuál se usó (`almacen` | `almacen-mock`
+    | `local`) y cada producto trae `origen`.
     """
-    catalogo = listar_catalogo(repo, almacen)
+    catalogo = listar_catalogo(repo, almacen, respaldo)
     response.headers["X-Catalogo-Origen"] = catalogo.origen
     return catalogo.productos
 

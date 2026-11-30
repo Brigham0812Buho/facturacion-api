@@ -191,6 +191,22 @@ ALMACEN_API_KEY=<la misma ALMACEN_API_KEY del .env de almacen-api>
 
 Probado con los dos servicios corriendo juntos sobre SQL Server (LocalDB).
 
+### Almacén simulado (desarrollo y demos)
+
+Para probar sin levantar almacen-api:
+
+| variable | efecto |
+|---|---|
+| `ALMACEN_MODO=mock` (o `ALMACEN_URL=mock`) | Facturación usa un **almacén simulado en memoria** con el mismo catálogo demo de almacen-web (BEB-001, ABA-001, ...). Catálogo, verificación de stock y registro de ventas funcionan igual que con el real (todo o nada e idempotente). El stock se reinicia al reiniciar la API. |
+| `ALMACEN_MODO=http` + `ALMACEN_RESPALDO=mock` | Usa el Almacén real; si **no responde**, el catálogo sale del simulado en vez de `dbo.Products`. Las ventas igual quedan `PENDIENTE` para el Almacén real, no se registran en el simulado. |
+| `ALMACEN_MODO=off` | Solo `dbo.Products` (por defecto si no hay `ALMACEN_URL`). |
+
+Con el simulado, el header `X-Catalogo-Origen` es `almacen-mock` y el mensaje de
+la venta dice "almacén simulado". Los productos demo se crean en `dbo.Products`
+(con `AlmacenProductoRef` = su código, el mismo del almacén real), así que
+**no lo actives contra una base con datos reales**. La API muestra una
+advertencia al arrancar.
+
 **Pendiente:** Facturación todavía no anula comprobantes; cuando lo haga,
 deberá llamar a `POST {ALMACEN_URL}/ventas/{referencia}/anular`.
 

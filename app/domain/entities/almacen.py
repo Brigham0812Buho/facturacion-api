@@ -48,8 +48,9 @@ class VerificacionStock:
 
 
 class OrigenCatalogo:
-    ALMACEN = "almacen"   # se leyó del servicio de Almacén y se sincronizó
-    LOCAL = "local"       # Almacén no configurado o no respondió: tabla local
+    ALMACEN = "almacen"            # se leyó del servicio de Almacén y se sincronizó
+    ALMACEN_MOCK = "almacen-mock"  # almacén simulado (ALMACEN_MODO=mock o respaldo mock)
+    LOCAL = "local"                # Almacén no configurado o no respondió: tabla local
 
 
 class EstadoVentaAlmacen:

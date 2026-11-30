@@ -20,6 +20,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 # Si el .env pide SUNAT_MODO=produccion con datos incompletos, no arranca.
 validar_env_al_arrancar()
 
+if config.ALMACEN_MODO == "mock" or config.ALMACEN_RESPALDO == "mock":
+    logging.getLogger("app").warning(
+        "Almacén SIMULADO activo (ALMACEN_MODO=%s, ALMACEN_RESPALDO=%s): solo para desarrollo y demos; "
+        "crea en dbo.Products los productos del catálogo demo.", config.ALMACEN_MODO, config.ALMACEN_RESPALDO,
+    )
+
 app = FastAPI(
     title="API de Facturación (Perú)",
     description=(

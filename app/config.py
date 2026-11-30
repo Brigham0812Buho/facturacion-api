@@ -103,3 +103,27 @@ TAX_IGV_RATE: str = os.getenv("TAX_IGV_RATE", "0.18")
 ALMACEN_URL: str | None = (os.getenv("ALMACEN_URL") or "").strip() or None
 ALMACEN_API_KEY: str | None = (os.getenv("ALMACEN_API_KEY") or "").strip() or None
 ALMACEN_TIMEOUT: float = float(os.getenv("ALMACEN_TIMEOUT", "3"))
+
+
+def _modo_almacen() -> str:
+    modo = (os.getenv("ALMACEN_MODO") or "").strip().lower()
+    if not modo:
+        modo = "mock" if (ALMACEN_URL or "").lower() == "mock" else ("http" if ALMACEN_URL else "off")
+    if modo not in ("http", "mock", "off"):
+        raise RuntimeError(f"ALMACEN_MODO inválido: {modo!r} (usa http, mock u off)")
+    if modo == "http" and (not ALMACEN_URL or ALMACEN_URL.lower() == "mock"):
+        raise RuntimeError("ALMACEN_MODO=http requiere ALMACEN_URL (p. ej. http://127.0.0.1:8001/integracion)")
+    return modo
+
+
+def _respaldo_almacen() -> str:
+    respaldo = (os.getenv("ALMACEN_RESPALDO") or "local").strip().lower()
+    if respaldo not in ("local", "mock"):
+        raise RuntimeError(f"ALMACEN_RESPALDO inválido: {respaldo!r} (usa local o mock)")
+    return respaldo
+
+
+# http: servicio real | mock: almacén simulado en memoria (desarrollo/demos) | off: solo dbo.Products
+ALMACEN_MODO: str = _modo_almacen()
+# Catálogo a usar si el servicio real (modo http) no responde: local (dbo.Products) o mock.
+ALMACEN_RESPALDO: str = _respaldo_almacen()
