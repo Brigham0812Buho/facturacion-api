@@ -1,5 +1,7 @@
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.domain.entities.cliente import Cliente
+from app.domain.exceptions import ClienteDuplicadoError
 from app.domain.ports.cliente_port import ClienteRepository
 from ..db.models import Cliente as ORMCliente
 
@@ -18,7 +20,14 @@ class SQLAlchemyClienteRepo(ClienteRepository):
             email=cliente.email,
         )
         self.db.add(o)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as e:
+            # Alta concurrente del mismo documento (índice UX_Customers_Document).
+            self.db.rollback()
+            raise ClienteDuplicadoError(
+                f"Ya existe un cliente con {cliente.tipo_documento} {cliente.numero_documento}"
+            ) from e
         self.db.refresh(o)
         return self._to_entity(o)
 

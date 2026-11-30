@@ -1,32 +1,55 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .infrastructure.api import clients, products, invoices
+from app import config
+from .infrastructure.api import clients, invoices, products
+from .infrastructure.api.auth import router as auth_router
+from .infrastructure.api.errors import register_exception_handlers
+from .infrastructure.api.security import get_usuario_actual
+from .infrastructure.api.sunat import router as sunat_router
+from .infrastructure.sunat.settings import validar_env_al_arrancar
 
-# NOTA: se quitó Base.metadata.create_all(bind=engine).
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+# NOTA: no se usa Base.metadata.create_all(bind=engine).
 # El esquema (dbo.Products, dbo.Customers, dbo.Invoices, ...) lo crean
-# y mantienen los scripts SQL (01_tables_fixed.sql, 02_seed_data_fixed.sql,
-# 03_alter_missing_columns.sql, sp_CrearFactura_fixed.sql), NO SQLAlchemy.
-# Dejar create_all() activo volvía a crear un esquema en español paralelo
-# cada vez que arrancaba la API.
+# y mantienen los scripts SQL de db/ (01..06), NO SQLAlchemy.
+
+# Si el .env pide SUNAT_MODO=produccion con datos incompletos, no arranca.
+validar_env_al_arrancar()
 
 app = FastAPI(
     title="API de Facturación (Perú)",
-    description="API REST para un sistema de facturación peruana con IGV, ISC, ICBPER, sobre SQL Server + sp_CrearFactura.",
-    version="0.3.0",
+    description=(
+        "API REST para facturación electrónica peruana (IGV, ISC, ICBPER) sobre SQL Server + "
+        "sp_CrearFactura, con envío a SUNAT en modo simulación, beta o producción.\n\n"
+        "Inicia sesión en POST /auth/login (usuarios demo: admin/admin123, vendedor/vendedor123) "
+        "y usa el token con el botón **Authorize**."
+    ),
+    version="0.5.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+if config.CORS_ORIGINS:
+    # La autenticación va por header (Bearer / X-API-Key), no por cookies: no
+    # hace falta allow_credentials. Solo se aceptan los orígenes configurados.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.CORS_ORIGINS,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+    )
 
-app.include_router(clients, prefix="/clientes", tags=["Clientes"])
-app.include_router(products, prefix="/productos", tags=["Productos"])
-app.include_router(invoices, prefix="/facturas", tags=["Facturas"])
+register_exception_handlers(app)
+
+_auth = [Depends(get_usuario_actual)]
+app.include_router(auth_router, prefix="/auth", tags=["Autenticación"])
+app.include_router(clients, prefix="/clientes", tags=["Clientes"], dependencies=_auth)
+app.include_router(products, prefix="/productos", tags=["Productos"], dependencies=_auth)
+app.include_router(invoices, prefix="/facturas", tags=["Facturas"], dependencies=_auth)
+app.include_router(sunat_router)  # cada ruta declara su propia autenticación/rol
 
 
 @app.get("/ping")

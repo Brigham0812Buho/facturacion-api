@@ -15,6 +15,14 @@ class ProductoRepository(ABC):
     def get(self, producto_id: int) -> Optional[Producto]: ...
 
     @abstractmethod
+    def get_by_codigo(self, codigo: str) -> Optional[Producto]: ...
+
+    @abstractmethod
     def ajustar_stock(self, producto_id: int, delta: int, motivo: str) -> Producto:
-        """Ajuste manual de stock (ingreso/merma) mientras no exista el módulo de Almacenes."""
+        """
+        Ajuste manual de stock (ingreso/merma) mientras no exista el módulo de Almacenes.
+
+        Lanza ProductoNotFoundError si no existe e InsufficientStockError si el
+        stock quedaría negativo.
+        """
         ...

@@ -62,5 +62,39 @@ def _build_database_url() -> str:
     )
 
 
+def _require_secret_key() -> str:
+    secret = (os.getenv("SECRET_KEY") or "").strip()
+    if len(secret) < 32:
+        raise RuntimeError(
+            "Falta SECRET_KEY en el .env (mínimo 32 caracteres). Se usa para firmar "
+            "los tokens de sesión y cifrar la clave SOL y el certificado. Genera una con: "
+            'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+        )
+    return secret
+
+
+def _optional_api_key() -> str | None:
+    api_key = (os.getenv("API_KEY") or "").strip()
+    if not api_key:
+        return None
+    if len(api_key) < 16:
+        raise RuntimeError("API_KEY debe tener al menos 16 caracteres (o déjala vacía para desactivarla)")
+    return api_key
+
+
+def _parse_origins(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [o.strip() for o in value.split(",") if o.strip()]
+
+
 DATABASE_URL: str = _build_database_url()
+SECRET_KEY: str = _require_secret_key()
+# Opcional: acceso servidor-a-servidor (p. ej. el servicio de Almacenes) con
+# el header X-API-Key. Las personas entran con usuario y contraseña (JWT).
+API_KEY: str | None = _optional_api_key()
+JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
+# Orígenes permitidos para CORS, separados por coma. Vacío = ninguno
+# (solo llamadas servidor-a-servidor o desde el mismo origen).
+CORS_ORIGINS: list[str] = _parse_origins(os.getenv("CORS_ORIGINS"))
 TAX_IGV_RATE: str = os.getenv("TAX_IGV_RATE", "0.18")

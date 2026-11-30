@@ -1,47 +1,66 @@
 """
-MIGRADO: antes este repositorio reimplementaba en Python toda la lógica
-que ya vive en dbo.sp_CrearFactura (validar stock, calcular impuestos,
-generar serie/correlativo, descontar stock, registrar movimiento) contra
-un esquema en español que ni siquiera es el que existe en SQL Server.
-
-Ahora el repositorio solo arma el Table-Valued Parameter (dbo.InvoiceItemType)
-y llama al SP real. Toda la lógica de negocio vuelve a vivir en un único
-lugar: el stored procedure.
+El repositorio solo arma el Table-Valued Parameter (dbo.InvoiceItemType)
+y llama a dbo.sp_CrearFactura. Toda la lógica de negocio (validar stock,
+calcular impuestos, generar serie/correlativo, descontar stock, registrar
+movimiento) vive en un único lugar: el stored procedure.
 
 Cómo se leen los OUTPUT del SP:
 pyodbc no expone bien los parámetros OUTPUT de un `{CALL ...}` cuando se
-mezclan con un Table-Valued Parameter, así que en vez de eso declaramos
-variables locales en el mismo batch y las devolvemos con un SELECT final.
-Esto no requiere modificar sp_CrearFactura_fixed.sql.
+mezclan con un Table-Valued Parameter, así que declaramos variables
+locales en el mismo batch y las devolvemos con un SELECT final.
+
+Transacciones:
+el SP abre, confirma y revierte su propia transacción. Por eso se ejecuta
+en una conexión en AUTOCOMMIT: con autocommit apagado (lo normal en
+SQLAlchemy/pyodbc) el driver ya tiene una transacción implícita abierta,
+la del SP queda anidada, y un ROLLBACK interno (stock insuficiente, etc.)
+deja @@TRANCOUNT desbalanceado (error 266) en lugar de devolver el código.
 """
+import logging
 from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
 from app.domain.entities.factura import Factura
-from app.domain.entities.factura_item import FacturaItem
+from app.domain.entities.factura_item import FacturaItem, LineaFactura
 from app.domain.exceptions import (
-    EmptyItemsError,
+    CantidadInvalidaError,
     ClienteNotFoundError,
-    ProductoNotFoundError,
-    InsufficientStockError,
+    ComprobanteNoPermitidoError,
     DomainError,
+    EmptyItemsError,
+    InsufficientStockError,
+    ProductoInactivoError,
+    ProductoNotFoundError,
+    TipoComprobanteInvalidoError,
 )
 from app.domain.ports.factura_port import FacturaRepository
 from ..db.models import Factura as ORMFactura
 
-_ERROR_POR_CODE = {
-    "EMPTY_ITEMS": EmptyItemsError,
-    "CUSTOMER_NOT_FOUND": ClienteNotFoundError,
-    "INSUFFICIENT_STOCK": InsufficientStockError,
+logger = logging.getLogger(__name__)
+
+_ERROR_POR_CODE: dict[str, type[DomainError]] = {
+    cls.code: cls
+    for cls in (
+        EmptyItemsError,
+        CantidadInvalidaError,
+        TipoComprobanteInvalidoError,
+        ComprobanteNoPermitidoError,
+        ClienteNotFoundError,
+        ProductoNotFoundError,
+        ProductoInactivoError,
+        InsufficientStockError,
+    )
 }
 
 _SP_CALL_SQL = """
-DECLARE @OutInvoiceId INT, @OutResultCode VARCHAR(20), @OutResultMessage VARCHAR(200);
+SET NOCOUNT ON;
+DECLARE @OutInvoiceId INT, @OutResultCode VARCHAR(30), @OutResultMessage VARCHAR(400);
 
 EXEC dbo.sp_CrearFactura
     @CustomerId = ?,
     @Items = ?,
+    @InvoiceType = ?,
     @InvoiceId = @OutInvoiceId OUTPUT,
     @ResultCode = @OutResultCode OUTPUT,
     @ResultMessage = @OutResultMessage OUTPUT;
@@ -57,7 +76,7 @@ class SQLAlchemyFacturaRepo(FacturaRepository):
     def create_factura(
         self,
         cliente_id: int,
-        items: List[dict],
+        items: List[LineaFactura],
         tipo_comprobante: str = "FACTURA",
         notas: Optional[str] = None,
     ) -> Factura:
@@ -69,29 +88,39 @@ class SQLAlchemyFacturaRepo(FacturaRepository):
 
         # TVP dbo.InvoiceItemType(ProductId INT, Quantity INT) — el orden
         # de la tupla debe respetar exactamente el orden de columnas del TYPE.
-        tvp_rows = [(it["producto_id"], it["cantidad"]) for it in items]
+        tvp_rows = [(it.producto_id, it.cantidad) for it in items]
 
-        raw_conn = self.db.connection().connection  # conexión pyodbc cruda
-        cursor = raw_conn.cursor()
-        try:
-            cursor.execute(_SP_CALL_SQL, cliente_id, tvp_rows)
-            row = cursor.fetchone()
-            raw_conn.commit()
-        except Exception:
-            raw_conn.rollback()
-            raise
+        engine = self.db.get_bind()
+        with engine.connect() as conn:
+            conn.execution_options(isolation_level="AUTOCOMMIT")
+            cursor = conn.connection.cursor()  # cursor pyodbc crudo (TVP)
+            try:
+                cursor.execute(_SP_CALL_SQL, cliente_id, tvp_rows, tipo_comprobante)
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+
+        if row is None:
+            raise DomainError("sp_CrearFactura no devolvió resultado")
 
         invoice_id, result_code, result_message = row.InvoiceId, row.ResultCode, row.ResultMessage
 
         if result_code != "OK":
-            error_cls = _ERROR_POR_CODE.get(result_code, DomainError)
+            error_cls = _ERROR_POR_CODE.get(result_code)
+            if error_cls is None:
+                # 'ERROR' u otro código inesperado: el detalle va al log, no al cliente.
+                logger.error("sp_CrearFactura falló (%s): %s", result_code, result_message)
+                raise DomainError(result_message or "Error interno al crear la factura")
             if error_cls is InsufficientStockError:
-                # el SP ya arma "Stock insuficiente para: X" en result_message
-                nombre_producto = result_message.split(":", 1)[-1].strip()
+                # el SP arma "Stock insuficiente para: X" en result_message
+                nombre_producto = (result_message or "").split(":", 1)[-1].strip()
                 raise InsufficientStockError(nombre_producto)
             raise error_cls(result_message)
 
-        return self.get(invoice_id)
+        factura = self.get(invoice_id)
+        if factura is None:
+            raise DomainError(f"La factura {invoice_id} se creó pero no se pudo leer")
+        return factura
 
     def get(self, factura_id: int) -> Optional[Factura]:
         o = self.db.query(ORMFactura).filter(ORMFactura.id == factura_id).first()

@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from typing import List, Optional
 
 from app.domain.entities.factura import Factura
+from app.domain.entities.factura_item import LineaFactura
 
 
 class FacturaRepository(ABC):
@@ -9,7 +10,7 @@ class FacturaRepository(ABC):
     def create_factura(
         self,
         cliente_id: int,
-        items: List[dict],
+        items: List[LineaFactura],
         tipo_comprobante: str = "FACTURA",
         notas: Optional[str] = None,
     ) -> Factura:

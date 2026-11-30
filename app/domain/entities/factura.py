@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
-from typing import List
 from datetime import datetime
+from decimal import Decimal
+from typing import List
 
 from app.domain.entities.factura_item import FacturaItem
 
@@ -15,11 +16,11 @@ class Factura:
     serie: str | None
     numero: str | None
     estado: str
-    subtotal: float
-    igv: float
-    isc: float
-    icbper: float
-    total: float
+    subtotal: Decimal
+    igv: Decimal
+    isc: Decimal
+    icbper: Decimal
+    total: Decimal
     items: List[FacturaItem] = field(default_factory=list)
     notas: str | None = None
 

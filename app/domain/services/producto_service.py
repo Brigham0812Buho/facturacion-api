@@ -1,20 +1,25 @@
+from decimal import Decimal
+
 from app.domain.entities.producto import Producto
+from app.domain.exceptions import ProductoDuplicadoError
 from app.domain.ports.producto_port import ProductoRepository
 
 
 def create_producto(
     repo: ProductoRepository,
-    codigo: str | None,
+    codigo: str,
     descripcion: str,
-    precio: float,
+    precio: Decimal,
     stock: int = 0,
     gravado_igv: int = 1,
-    producto_igv_rate: float | None = None,
-    isc_rate: float = 0.0,
-    icbper_unit: float = 0.0,
+    producto_igv_rate: Decimal | None = None,
+    isc_rate: Decimal = Decimal("0"),
+    icbper_unit: Decimal = Decimal("0"),
     icbper_gravado: int = 1,
     almacen_producto_ref: str | None = None,
 ) -> Producto:
+    if repo.get_by_codigo(codigo):
+        raise ProductoDuplicadoError(f"Ya existe un producto con código {codigo}")
     p = Producto(
         id=None,
         codigo=codigo,

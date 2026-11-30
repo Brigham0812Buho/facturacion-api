@@ -1,17 +1,35 @@
-from datetime import datetime
-from typing import List, Optional
+"""
+Schemas Pydantic de entrada/salida.
 
-from pydantic import BaseModel, ConfigDict, Field
+Los montos se manejan como Decimal (nunca float) para no arrastrar errores
+de redondeo; en el JSON de salida se serializan como número.
+Los largos máximos coinciden con las columnas de SQL Server, para que un
+texto demasiado largo dé 422 y no un error de truncado en la BD.
+"""
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
+
+Money = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
+
+_EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+class _Entrada(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
 
 
 # ---------- Cliente ----------
-class ClienteCreate(BaseModel):
-    nombre: str
+class ClienteCreate(_Entrada):
+    nombre: str = Field(min_length=1, max_length=150)
     tipo_documento: str = Field(default="RUC", pattern="^(RUC|DNI)$")
-    numero_documento: Optional[str] = None
-    direccion: Optional[str] = None
-    telefono: Optional[str] = None
-    email: Optional[str] = None
+    # DNI: 8 dígitos; RUC: 11 dígitos con dígito verificador válido.
+    numero_documento: str = Field(min_length=8, max_length=11, pattern=r"^\d+$")
+    direccion: Optional[str] = Field(default=None, max_length=300)
+    telefono: Optional[str] = Field(default=None, max_length=50)
+    email: Optional[str] = Field(default=None, max_length=150, pattern=_EMAIL_PATTERN)
 
 
 class ClienteOut(BaseModel):
@@ -26,17 +44,23 @@ class ClienteOut(BaseModel):
 
 
 # ---------- Producto ----------
-class ProductoCreate(BaseModel):
-    codigo: Optional[str] = None
-    descripcion: str
-    precio: float = Field(gt=0)
+class ProductoCreate(_Entrada):
+    codigo: str = Field(min_length=1, max_length=50)
+    descripcion: str = Field(min_length=1, max_length=150)
+    precio: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
     stock: int = Field(default=0, ge=0)
-    gravado_igv: int = 1
-    producto_igv_rate: Optional[float] = None
-    isc_rate: float = 0.0
-    icbper_unit: float = 0.0
-    icbper_gravado: int = 1
-    almacen_producto_ref: Optional[str] = None
+    gravado_igv: int = Field(default=1, ge=0, le=1)
+    producto_igv_rate: Optional[Annotated[Decimal, Field(ge=0, le=1, max_digits=5, decimal_places=4)]] = Field(
+        default=None, description="Override de IGV como fracción (0.18 = 18%). Null = tasa global."
+    )
+    isc_rate: Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)] = Field(
+        default=Decimal("0"), description="ISC como porcentaje 0-100 (10 = 10%)."
+    )
+    icbper_unit: Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)] = Field(
+        default=Decimal("0"), description="ICBPER: monto fijo por unidad."
+    )
+    icbper_gravado: int = Field(default=1, ge=0, le=1)
+    almacen_producto_ref: Optional[str] = Field(default=None, max_length=100)
 
 
 class ProductoOut(BaseModel):
@@ -44,44 +68,66 @@ class ProductoOut(BaseModel):
     id: int
     codigo: Optional[str] = None
     descripcion: str
-    precio: float
+    precio: Money
     stock: int
     activo: int
     gravado_igv: int
-    producto_igv_rate: Optional[float] = None
-    isc_rate: float
-    icbper_unit: float
+    producto_igv_rate: Optional[Money] = None
+    isc_rate: Money
+    icbper_unit: Money
     icbper_gravado: int
     almacen_producto_ref: Optional[str] = None
 
 
-class AjusteStock(BaseModel):
-    delta: int
-    motivo: str = "AJUSTE"
+class AjusteStock(_Entrada):
+    delta: int = Field(description="Positivo = ingreso, negativo = salida/merma. No puede ser 0.")
+    motivo: str = Field(default="AJUSTE", min_length=1, max_length=50)
+
+    @field_validator("delta")
+    @classmethod
+    def _delta_distinto_de_cero(cls, v: int) -> int:
+        if v == 0:
+            raise ValueError("delta no puede ser 0")
+        return v
 
 
 # ---------- Factura ----------
-class FacturaItemIn(BaseModel):
-    producto_id: int
+class FacturaItemIn(_Entrada):
+    producto_id: int = Field(gt=0)
     cantidad: int = Field(gt=0)
 
 
-class FacturaCreate(BaseModel):
-    cliente_id: int
+class FacturaCreate(_Entrada):
+    cliente_id: int = Field(gt=0)
     tipo_comprobante: str = Field(default="FACTURA", pattern="^(FACTURA|BOLETA)$")
-    items: List[FacturaItemIn]
-    notas: Optional[str] = None
+    items: List[FacturaItemIn] = Field(min_length=1, max_length=500)
+    notas: Optional[str] = Field(default=None, max_length=500)
 
 
 class FacturaItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     producto_id: int
     cantidad: int
-    precio_unitario: float
-    importe: float
-    igv: float
-    isc: float
-    icbper: float
+    precio_unitario: Money
+    importe: Money
+    igv: Money
+    isc: Money
+    icbper: Money
+
+
+class SunatEstadoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    estado: str = Field(description="PENDIENTE | SIMULADO | ACEPTADO | OBSERVADO | RECHAZADO | ERROR")
+    entorno: Optional[str] = None
+    nombre_archivo: Optional[str] = None
+    hash: Optional[str] = None
+    codigo_respuesta: Optional[str] = None
+    descripcion: Optional[str] = None
+    observaciones: List[str] = []
+    intentos: int = 0
+    ultimo_envio: Optional[datetime] = None
+    tiene_xml: bool = False
+    tiene_cdr: bool = False
 
 
 class FacturaOut(BaseModel):
@@ -95,10 +141,92 @@ class FacturaOut(BaseModel):
     numero: Optional[str] = None
     numero_completo: Optional[str] = None
     estado: str
-    subtotal: float
-    igv: float
-    isc: float
-    icbper: float
-    total: float
+    subtotal: Money
+    igv: Money
+    isc: Money
+    icbper: Money
+    total: Money
     items: List[FacturaItemOut]
     notas: Optional[str] = None
+    sunat: Optional[SunatEstadoOut] = None
+
+
+# ---------- Autenticación ----------
+class LoginIn(_Entrada):
+    usuario: str = Field(min_length=1, max_length=50)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class UsuarioOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    usuario: str
+    nombre: str
+    rol: str
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expira_en: int = Field(description="Segundos de validez del token")
+    usuario: UsuarioOut
+
+
+# ---------- Configuración SUNAT ----------
+class EmisorOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    ruc: str
+    razon_social: str
+    nombre_comercial: str
+    direccion: str
+    ubigeo: str
+    cod_establecimiento: str
+
+
+class CertificadoOut(BaseModel):
+    configurado: bool
+    autofirmado: bool
+    sujeto: Optional[str] = None
+    vence: Optional[datetime] = None
+
+
+class SuscripcionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    activa: bool
+    plan: str
+    mensaje: Optional[str] = None
+
+
+class ConfiguracionSunatOut(BaseModel):
+    modo: str
+    envia_a_sunat: bool
+    endpoint: Optional[str] = None
+    origen: str = Field(description="base_de_datos | env")
+    emisor: EmisorOut
+    usuario_sol: Optional[str] = None
+    clave_sol_configurada: bool
+    certificado: CertificadoOut
+    suscripcion: SuscripcionOut
+    advertencias: List[str]
+    actualizado_en: Optional[datetime] = None
+    actualizado_por: Optional[str] = None
+
+
+class ConfiguracionSunatIn(_Entrada):
+    modo: str = Field(pattern="^(simulacion|beta|produccion)$")
+    ruc: str = Field(pattern=r"^\d{11}$")
+    razon_social: str = Field(min_length=1, max_length=200)
+    nombre_comercial: Optional[str] = Field(default=None, max_length=200)
+    direccion: str = Field(min_length=1, max_length=300)
+    ubigeo: str = Field(pattern=r"^\d{6}$", description="Código INEI de 6 dígitos, p. ej. 080101 (Cusco)")
+    cod_establecimiento: Optional[str] = Field(default=None, pattern=r"^\d{4}$")
+    usuario_sol: Optional[str] = Field(default=None, max_length=50)
+    clave_sol: Optional[str] = Field(
+        default=None, max_length=100,
+        description="Omitir o null = conservar la actual; cadena vacía = borrarla.",
+    )
+
+
+class CertificadoIn(BaseModel):
+    archivo_base64: str = Field(min_length=1, max_length=2_000_000, description="Contenido del .pfx/.p12 en base64")
+    password: Optional[str] = Field(default=None, max_length=200)

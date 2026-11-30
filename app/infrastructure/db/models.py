@@ -5,8 +5,8 @@ Antes, estas clases definían su propio esquema en español
 (clientes, productos, facturas...) que SQLAlchemy creaba solo con
 Base.metadata.create_all(), totalmente desconectado de las tablas
 dbo.Customers / dbo.Products / dbo.Invoices / dbo.InvoiceItems /
-dbo.StockMovementLog que crean 01_tables_fixed.sql y
-03_alter_missing_columns.sql.
+dbo.StockMovementLog que crean 01_tables.sql y
+04_alter_missing_columns.sql.
 
 Ahora cada clase mapea EXACTAMENTE esas tablas (nombre de tabla +
 columna reales, con schema="dbo"). Los atributos Python siguen en
@@ -19,8 +19,8 @@ Base (ver main.py) — el esquema lo gestionan los scripts .sql, no
 SQLAlchemy.
 """
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, ForeignKey, DateTime, func,
-    UniqueConstraint,
+    Column, Integer, String, Numeric, Boolean, ForeignKey, DateTime, func,
+    LargeBinary, Text,
 )
 from sqlalchemy.orm import relationship
 from .database import Base
@@ -46,7 +46,7 @@ class Producto(Base):
     id = Column("Id", Integer, primary_key=True, index=True)
     codigo = Column("Sku", String(50), unique=True, index=True, nullable=False)
     descripcion = Column("Name", String(150), nullable=False)
-    precio = Column("UnitPrice", Float, nullable=False, default=0.0)
+    precio = Column("UnitPrice", Numeric(10, 2), nullable=False, default=0)
 
     stock = Column("Stock", Integer, nullable=False, default=0)
     activo = Column("IsActive", Boolean, nullable=False, default=True)
@@ -54,9 +54,9 @@ class Producto(Base):
     almacen_producto_ref = Column("AlmacenProductoRef", String(100), nullable=True, index=True)
 
     gravado_igv = Column("IsGravadoIGV", Boolean, default=True)
-    producto_igv_rate = Column("ProductIGVRate", Float, nullable=True)
-    isc_rate = Column("ISC_Rate", Float, default=0.0)
-    icbper_unit = Column("ICBPER_Unit", Float, default=0.0)
+    producto_igv_rate = Column("ProductIGVRate", Numeric(5, 4), nullable=True)
+    isc_rate = Column("ISC_Rate", Numeric(5, 2), default=0)
+    icbper_unit = Column("ICBPER_Unit", Numeric(10, 2), default=0)
     # Nota: dbo.Products no tiene una bandera "icbper_gravado" independiente;
     # el equivalente es ICBPER_Unit = 0 (ver conversión en producto_repo.py).
 
@@ -75,11 +75,11 @@ class Factura(Base):
     numero_completo = Column("InvoiceNumber", String(20), nullable=True, unique=True)
     estado = Column("Status", String(20), nullable=False, default="ISSUED")
 
-    subtotal = Column("Subtotal", Float, default=0.0)
-    igv = Column("IGV", Float, default=0.0)
-    isc = Column("ISC", Float, default=0.0)
-    icbper = Column("ICBPER", Float, default=0.0)
-    total = Column("Total", Float, default=0.0)
+    subtotal = Column("Subtotal", Numeric(12, 2), default=0)
+    igv = Column("IGV", Numeric(12, 2), default=0)
+    isc = Column("ISC", Numeric(12, 2), default=0)
+    icbper = Column("ICBPER", Numeric(12, 2), default=0)
+    total = Column("Total", Numeric(12, 2), default=0)
 
     cliente = relationship("Cliente")
     items = relationship("FacturaItem", cascade="all, delete-orphan")
@@ -93,11 +93,11 @@ class FacturaItem(Base):
     factura_id = Column("InvoiceId", Integer, ForeignKey("dbo.Invoices.Id"), nullable=False, index=True)
     producto_id = Column("ProductId", Integer, ForeignKey("dbo.Products.Id"), nullable=False, index=True)
     cantidad = Column("Quantity", Integer, nullable=False, default=1)
-    precio_unitario = Column("UnitPrice", Float, nullable=False, default=0.0)
-    importe = Column("LineImporte", Float, nullable=False, default=0.0)
-    igv = Column("LineIGV", Float, default=0.0)
-    isc = Column("LineISC", Float, default=0.0)
-    icbper = Column("LineICBPER", Float, default=0.0)
+    precio_unitario = Column("UnitPrice", Numeric(10, 2), nullable=False, default=0)
+    importe = Column("LineImporte", Numeric(12, 2), nullable=False, default=0)
+    igv = Column("LineIGV", Numeric(12, 2), default=0)
+    isc = Column("LineISC", Numeric(12, 2), default=0)
+    icbper = Column("LineICBPER", Numeric(12, 2), default=0)
 
     producto = relationship("Producto")
 
@@ -112,3 +112,58 @@ class StockMovement(Base):
     cantidad_cambio = Column("QuantityChange", Integer, nullable=False)
     motivo = Column("Reason", String(50), nullable=False, default="SALE_SIMULATED")
     creado_en = Column("CreatedAt", DateTime(timezone=True), server_default=func.now())
+
+
+class Usuario(Base):
+    __tablename__ = "Users"
+    __table_args__ = {"schema": "dbo"}
+
+    id = Column("Id", Integer, primary_key=True)
+    usuario = Column("Username", String(50), nullable=False, unique=True)
+    password_hash = Column("PasswordHash", String(200), nullable=False)
+    nombre = Column("FullName", String(150), nullable=False)
+    rol = Column("Role", String(20), nullable=False)
+    activo = Column("IsActive", Boolean, nullable=False, default=True)
+
+
+class SunatConfig(Base):
+    """Fila única (Id = 1) con la configuración SUNAT editada desde la app."""
+
+    __tablename__ = "SunatConfig"
+    __table_args__ = {"schema": "dbo"}
+
+    id = Column("Id", Integer, primary_key=True, autoincrement=False)
+    modo = Column("Mode", String(20), nullable=False, default="simulacion")
+    ruc = Column("Ruc", String(11), nullable=True)
+    razon_social = Column("BusinessName", String(200), nullable=True)
+    nombre_comercial = Column("TradeName", String(200), nullable=True)
+    direccion = Column("Address", String(300), nullable=True)
+    ubigeo = Column("Ubigeo", String(6), nullable=True)
+    cod_establecimiento = Column("EstablishmentCode", String(4), nullable=True)
+    usuario_sol = Column("SolUser", String(50), nullable=True)
+    # Secretos cifrados con Fernet (ver app/infrastructure/security/cifrado.py)
+    clave_sol_enc = Column("SolPasswordEnc", LargeBinary, nullable=True)
+    certificado_enc = Column("CertificateEnc", LargeBinary, nullable=True)
+    certificado_password_enc = Column("CertificatePasswordEnc", LargeBinary, nullable=True)
+    actualizado_en = Column("UpdatedAt", DateTime, nullable=True)
+    actualizado_por = Column("UpdatedBy", String(50), nullable=True)
+
+
+class FacturaSunat(Base):
+    """Estado del comprobante ante SUNAT (una fila por factura)."""
+
+    __tablename__ = "InvoiceSunat"
+    __table_args__ = {"schema": "dbo"}
+
+    factura_id = Column("InvoiceId", Integer, ForeignKey("dbo.Invoices.Id"), primary_key=True, autoincrement=False)
+    entorno = Column("Environment", String(20), nullable=True)
+    estado = Column("Status", String(20), nullable=False, default="PENDIENTE")
+    nombre_archivo = Column("FileName", String(100), nullable=True)
+    hash = Column("HashCode", String(100), nullable=True)
+    codigo_respuesta = Column("ResponseCode", String(10), nullable=True)
+    descripcion = Column("ResponseDescription", String(1000), nullable=True)
+    observaciones = Column("Observations", Text, nullable=True)  # una por línea
+    xml_firmado = Column("SignedXml", LargeBinary, nullable=True)
+    cdr_zip = Column("CdrZip", LargeBinary, nullable=True)
+    intentos = Column("Attempts", Integer, nullable=False, default=0)
+    ultimo_envio = Column("LastAttemptAt", DateTime, nullable=True)

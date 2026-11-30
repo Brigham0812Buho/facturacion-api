@@ -1,7 +1,18 @@
+from decimal import Decimal
+
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
 from app.domain.entities.producto import Producto
+from app.domain.exceptions import (
+    InsufficientStockError,
+    ProductoDuplicadoError,
+    ProductoNotFoundError,
+)
 from app.domain.ports.producto_port import ProductoRepository
 from ..db.models import Producto as ORMProducto, StockMovement
+
+_CERO = Decimal("0")
 
 
 class SQLAlchemyProductoRepo(ProductoRepository):
@@ -11,7 +22,7 @@ class SQLAlchemyProductoRepo(ProductoRepository):
     def create(self, producto: Producto) -> Producto:
         # dbo.Products no tiene una columna "icbper_gravado" separada; el
         # equivalente en el esquema real es icbper_unit = 0 cuando no aplica.
-        icbper_unit = producto.icbper_unit if producto.icbper_gravado else 0.0
+        icbper_unit = producto.icbper_unit if producto.icbper_gravado else _CERO
 
         o = ORMProducto(
             codigo=producto.codigo,
@@ -26,7 +37,12 @@ class SQLAlchemyProductoRepo(ProductoRepository):
             icbper_unit=icbper_unit,
         )
         self.db.add(o)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as e:
+            # Alta concurrente con el mismo Sku (UNIQUE en dbo.Products).
+            self.db.rollback()
+            raise ProductoDuplicadoError(f"Ya existe un producto con código {producto.codigo}") from e
         self.db.refresh(o)
         return self._to_entity(o)
 
@@ -36,6 +52,10 @@ class SQLAlchemyProductoRepo(ProductoRepository):
 
     def get(self, producto_id: int):
         r = self.db.query(ORMProducto).filter(ORMProducto.id == producto_id).first()
+        return self._to_entity(r) if r else None
+
+    def get_by_codigo(self, codigo: str):
+        r = self.db.query(ORMProducto).filter(ORMProducto.codigo == codigo).first()
         return self._to_entity(r) if r else None
 
     def ajustar_stock(self, producto_id: int, delta: int, motivo: str) -> Producto:
@@ -52,7 +72,15 @@ class SQLAlchemyProductoRepo(ProductoRepository):
             .first()
         )
         if not r:
-            raise ValueError(f"Producto {producto_id} no encontrado")
+            raise ProductoNotFoundError(f"Producto {producto_id} no encontrado")
+
+        if r.stock + delta < 0:
+            stock_actual, nombre = r.stock, r.descripcion
+            self.db.rollback()  # libera el bloqueo de la fila
+            raise InsufficientStockError(
+                nombre,
+                f"Stock insuficiente para: {nombre} (stock actual {stock_actual}, ajuste {delta})",
+            )
 
         r.stock += delta
         self.db.add(StockMovement(
@@ -77,7 +105,7 @@ class SQLAlchemyProductoRepo(ProductoRepository):
             almacen_producto_ref=r.almacen_producto_ref,
             gravado_igv=int(bool(r.gravado_igv)),
             producto_igv_rate=r.producto_igv_rate,
-            isc_rate=r.isc_rate or 0.0,
-            icbper_unit=r.icbper_unit or 0.0,
+            isc_rate=r.isc_rate if r.isc_rate is not None else _CERO,
+            icbper_unit=r.icbper_unit if r.icbper_unit is not None else _CERO,
             icbper_gravado=int(bool(r.icbper_unit)),
         )

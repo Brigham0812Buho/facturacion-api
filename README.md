@@ -23,7 +23,15 @@ db/03_sp_CrearFactura.sql                 -- crea el stored procedure
 db/04_alter_missing_columns.sql           -- agrega columnas que faltaban
                                               (Address/Phone en Customers,
                                               AlmacenProductoRef en Products)
+db/05_invoice_series.sql                  -- correlativos por serie (F001, B001)
+                                              e índice único de clientes por documento
+db/06_usuarios_y_sunat.sql                -- usuarios (login) y tablas SUNAT
 ```
+
+**Si ya tienes la base creada**, no vuelvas a correr `01` (borra las
+tablas): basta con ejecutar de nuevo `03_sp_CrearFactura.sql`, luego
+`05_invoice_series.sql` y `06_usuarios_y_sunat.sql`. Todos se pueden
+re-ejecutar sin problema.
 
 
 
@@ -36,19 +44,106 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-`.env` ya viene con los valores que usaste para probar la conexión
-(`DB_USER=Gary`, `DB_SERVER=127.0.0.1`, `DB_PORT=1432`, `DB_NAME=InvoicesDB`).
-Ajusta si tu instancia cambia. `.env.example` es la plantilla sin datos
-reales para versionar en git.
+Copia `.env.example` como `.env` (no se versiona) y completa los datos
+de conexión y `SECRET_KEY`. Sin `SECRET_KEY` (mínimo 32 caracteres) la
+API no arranca.
 
-## 3. Endpoints
+## 3. Login
 
+`POST /auth/login` con `{"usuario", "password"}` devuelve un token. Las
+demás rutas (salvo `/ping` y `/docs`) exigen `Authorization: Bearer <token>`.
+En `/docs` usa el botón **Authorize**.
+
+Usuarios por defecto (creados por `06_usuarios_y_sunat.sql`, **solo para
+demo**; cambia esas contraseñas antes de usar datos reales):
+
+| usuario | contraseña | rol |
+|---|---|---|
+| `admin` | `admin123` | ADMIN: todo, incluida la configuración SUNAT |
+| `vendedor` | `vendedor123` | VENDEDOR: clientes, productos y facturas |
+
+Las integraciones entre servicios pueden usar `X-API-Key` si se define
+`API_KEY` en el `.env` (sin acceso a la configuración SUNAT).
+
+## 4. Endpoints
+
+- `POST /auth/login`, `GET /auth/me`
 - `POST /clientes`, `GET /clientes`, `GET /clientes/{id}`
 - `POST /productos`, `GET /productos`, `GET /productos/{id}`,
   `POST /productos/{id}/ajustar-stock`
-- `POST /facturas` (llama a `sp_CrearFactura`), `GET /facturas/{id}`
+- `POST /facturas` (llama a `sp_CrearFactura` y envía a SUNAT), `GET /facturas/{id}`
+- `GET /sunat/configuracion`; `PUT /sunat/configuracion`,
+  `PUT`/`DELETE /sunat/configuracion/certificado` (solo ADMIN)
+- `GET /facturas/{id}/sunat`, `POST /facturas/{id}/enviar-sunat`,
+  `GET /facturas/{id}/sunat/xml`, `GET /facturas/{id}/sunat/cdr`
 
 Documentación interactiva en `http://127.0.0.1:8000/docs`.
+
+### Reglas y errores
+
+Los errores de negocio responden `{"detail": {"code": "...", "message": "..."}}`:
+
+| code | HTTP | cuándo |
+|---|---|---|
+| `INVALID_DOCUMENT` | 400 | DNI ≠ 8 dígitos, RUC ≠ 11 dígitos o con dígito verificador inválido |
+| `EMPTY_ITEMS`, `INVALID_QUANTITY` | 400 | factura sin ítems o con cantidad ≤ 0 |
+| `CUSTOMER_NOT_FOUND`, `PRODUCT_NOT_FOUND` | 404 | cliente o producto inexistente |
+| `DUPLICATE_CUSTOMER`, `DUPLICATE_PRODUCT` | 409 | documento o SKU ya registrado |
+| `INSUFFICIENT_STOCK`, `PRODUCT_INACTIVE` | 409 | sin stock (también en ajustes que lo dejarían negativo) o producto inactivo |
+| `INVALID_CUSTOMER_DOC` | 422 | `FACTURA` a un cliente sin RUC (usa `BOLETA`) |
+| `INVALID_CREDENTIALS` / `UNAUTHORIZED` | 401 | login fallido / sin token, token vencido o usuario desactivado |
+| `FORBIDDEN` | 403 | la acción requiere rol ADMIN |
+| `SUBSCRIPTION_REQUIRED` | 402 | sin suscripción activa para usar beta/producción |
+| `INVALID_SUNAT_CONFIG`, `INVALID_CERTIFICATE` | 422 | configuración incompleta para el modo, o certificado/contraseña inválidos |
+| `ALREADY_SENT` | 409 | el comprobante ya fue aceptado, observado o rechazado por SUNAT |
+| `INTERNAL_ERROR` | 500 | fallo interno (el detalle queda en el log, no en la respuesta) |
+
+- `tipo_comprobante` (`FACTURA`/`BOLETA`) define la serie (`F001`/`B001`,
+  configurable en `dbo.InvoiceTypes`) y cada serie tiene su propio correlativo.
+- Si un mismo producto aparece varias veces en `items`, se suma en una línea.
+- Montos: se manejan como `DECIMAL` de punta a punta; `producto_igv_rate`
+  es fracción (0.18) e `isc_rate` es porcentaje (10 = 10%).
+
+## 5. Facturación electrónica SUNAT
+
+Al crear una factura, la API genera el XML UBL 2.1, lo firma con el
+certificado digital y lo procesa según el **modo**:
+
+| modo | qué hace | qué necesita |
+|---|---|---|
+| `simulacion` (por defecto) | genera y firma el XML, **no envía nada** | nada |
+| `beta` | envía al entorno de pruebas de SUNAT | nada: sin datos usa MODDATOS/moddatos y un certificado autofirmado |
+| `produccion` | envío real a SUNAT | RUC, razón social, dirección, ubigeo, usuario y clave SOL y certificado `.pfx` |
+
+**Dónde se configura:** en la app, pantalla Configuración (usuario ADMIN),
+que llama a `PUT /sunat/configuracion` y `PUT /sunat/configuracion/certificado`.
+La clave SOL y el certificado se guardan **cifrados** en `dbo.SunatConfig`
+con una llave derivada de `SECRET_KEY`, y nunca se devuelven por la API.
+Mientras no haya nada guardado se usan las variables `SUNAT_*` del `.env`.
+La producción nunca simula en silencio: si falta algo, la configuración se
+rechaza (y si el `.env` pide producción incompleta, la API no arranca).
+
+**Estado del comprobante** (`factura.sunat.estado`): `PENDIENTE` (sin
+enviar), `SIMULADO`, `ACEPTADO` (CDR 0), `OBSERVADO` (CDR ≥ 4000),
+`RECHAZADO` (CDR 2000-3999: hay que emitir otro comprobante) o `ERROR`
+(no llegó a SUNAT o devolvió una excepción 0100-1999: se puede reenviar con
+`POST /facturas/{id}/enviar-sunat`). Si el envío falla, la factura igual se
+crea. El XML firmado y el CDR se guardan en `dbo.InvoiceSunat` y se pueden
+descargar.
+
+**Suscripción:** antes de usar beta/producción se consulta
+`SuscripcionPort` (`app/domain/ports/sunat_port.py`). Hoy la implementación
+es `SuscripcionDemo`, que siempre aprueba; cuando exista el sistema de
+suscripciones basta con implementar ese port.
+
+**Probado contra SUNAT beta:** factura y boleta con líneas gravadas,
+exoneradas y con ICBPER fueron aceptadas (código 0).
+
+**Limitaciones actuales:** solo venta interna al contado (tipo de operación
+0101); los productos no gravados se informan como exonerados (afectación
+20); el SP calcula el IGV sin sumar el ISC a la base (SUNAT sí lo exige),
+así que facturas con ISC > 0 pueden ser rechazadas; no hay notas de
+crédito/débito, comunicación de baja ni consulta de CDR (`getStatusCdr`).
 
 ## Punto de integración con el futuro servicio de Almacenes (Java)
 
