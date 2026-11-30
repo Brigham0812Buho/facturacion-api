@@ -167,3 +167,16 @@ class FacturaSunat(Base):
     cdr_zip = Column("CdrZip", LargeBinary, nullable=True)
     intentos = Column("Attempts", Integer, nullable=False, default=0)
     ultimo_envio = Column("LastAttemptAt", DateTime, nullable=True)
+
+
+class FacturaAlmacen(Base):
+    """Estado del registro de la venta en el servicio de Almacén (una fila por factura)."""
+
+    __tablename__ = "InvoiceAlmacen"
+    __table_args__ = {"schema": "dbo"}
+
+    factura_id = Column("InvoiceId", Integer, ForeignKey("dbo.Invoices.Id"), primary_key=True, autoincrement=False)
+    estado = Column("Status", String(20), nullable=False)
+    mensaje = Column("Message", String(500), nullable=True)
+    intentos = Column("Attempts", Integer, nullable=False, default=0)
+    ultimo_intento = Column("LastAttemptAt", DateTime, nullable=True)

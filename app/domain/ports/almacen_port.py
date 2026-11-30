@@ -1,7 +1,12 @@
 from abc import ABC, abstractmethod
-from typing import List
+from typing import List, Optional
 
-from app.domain.entities.almacen import LineaAlmacen, ProductoAlmacen, VerificacionStock
+from app.domain.entities.almacen import (
+    LineaAlmacen,
+    ProductoAlmacen,
+    RegistroVentaAlmacen,
+    VerificacionStock,
+)
 
 
 class AlmacenNoDisponibleError(Exception):
@@ -37,4 +42,14 @@ class AlmacenPort(ABC):
         Descuenta el stock de un comprobante. Idempotente por `referencia` en
         Almacén. Lanza AlmacenNoDisponibleError o AlmacenRechazoError.
         """
+        ...
+
+
+class VentaAlmacenRepository(ABC):
+    @abstractmethod
+    def obtener(self, factura_id: int) -> Optional[RegistroVentaAlmacen]: ...
+
+    @abstractmethod
+    def guardar(self, factura_id: int, estado: str, mensaje: str | None) -> RegistroVentaAlmacen:
+        """Crea o actualiza el estado y suma un intento."""
         ...

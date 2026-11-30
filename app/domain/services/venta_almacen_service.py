@@ -8,6 +8,8 @@ Ventas de Facturación hacia el servicio de Almacén.
    comprobante como referencia (idempotente allá). Si falla, queda PENDIENTE:
    se reintenta con POST /facturas/{id}/registrar-almacen, o la importa la
    sincronización por base de datos de Almacén (misma referencia, no duplica).
+3. Cada intento se guarda en dbo.InvoiceAlmacen, así GET /facturas/{id}
+   muestra el estado desde cualquier dispositivo.
 
 Solo se envían los productos enlazados (AlmacenProductoRef); los locales se omiten.
 """
@@ -15,11 +17,16 @@ import logging
 from dataclasses import dataclass
 from typing import Iterable, List
 
-from app.domain.entities.almacen import EstadoVentaAlmacen, LineaAlmacen
+from app.domain.entities.almacen import EstadoVentaAlmacen, LineaAlmacen, RegistroVentaAlmacen
 from app.domain.entities.factura import Factura
 from app.domain.entities.factura_item import LineaFactura
 from app.domain.exceptions import InsufficientStockError
-from app.domain.ports.almacen_port import AlmacenNoDisponibleError, AlmacenPort, AlmacenRechazoError
+from app.domain.ports.almacen_port import (
+    AlmacenNoDisponibleError,
+    AlmacenPort,
+    AlmacenRechazoError,
+    VentaAlmacenRepository,
+)
 from app.domain.ports.producto_port import ProductoRepository
 from app.domain.services.factura_service import agrupar_lineas
 
@@ -85,3 +92,16 @@ def registrar_venta_en_almacen(repo: ProductoRepository, almacen: AlmacenPort,
         logger.error("Almacén rechazó la venta %s (%s): %s", referencia, e.codigo, e)
         return ResultadoVentaAlmacen(EstadoVentaAlmacen.RECHAZADA, f"{e.codigo}: {e}")
     return ResultadoVentaAlmacen(EstadoVentaAlmacen.REGISTRADA, f"Stock descontado en Almacén ({referencia})")
+
+
+def registrar_y_guardar(productos: ProductoRepository, almacen: AlmacenPort,
+                        ventas: VentaAlmacenRepository, factura: Factura) -> RegistroVentaAlmacen:
+    """
+    Registra la venta en Almacén y guarda el resultado. Si ya estaba
+    REGISTRADA no vuelve a llamar a Almacén (aunque allá también es idempotente).
+    """
+    actual = ventas.obtener(factura.id)
+    if actual is not None and actual.estado == EstadoVentaAlmacen.REGISTRADA:
+        return actual
+    resultado = registrar_venta_en_almacen(productos, almacen, factura)
+    return ventas.guardar(factura.id, resultado.estado, resultado.mensaje)

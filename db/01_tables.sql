@@ -22,6 +22,7 @@ GO
 -- ---------------------------------------------------
 -- DROP de todas las tablas, en orden hijo -> padre
 -- ---------------------------------------------------
+IF OBJECT_ID('dbo.InvoiceAlmacen', 'U')   IS NOT NULL DROP TABLE dbo.InvoiceAlmacen;
 IF OBJECT_ID('dbo.InvoiceSunat', 'U')     IS NOT NULL DROP TABLE dbo.InvoiceSunat;
 IF OBJECT_ID('dbo.InvoiceSeries', 'U')    IS NOT NULL DROP TABLE dbo.InvoiceSeries;
 IF OBJECT_ID('dbo.StockMovementLog', 'U') IS NOT NULL DROP TABLE dbo.StockMovementLog;

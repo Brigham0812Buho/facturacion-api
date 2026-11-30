@@ -26,12 +26,13 @@ db/04_alter_missing_columns.sql           -- agrega columnas que faltaban
 db/05_invoice_series.sql                  -- correlativos por serie (F001, B001)
                                               e índice único de clientes por documento
 db/06_usuarios_y_sunat.sql                -- usuarios (login) y tablas SUNAT
+db/07_invoice_almacen.sql                 -- estado del registro de ventas en Almacén
 ```
 
 **Si ya tienes la base creada**, no vuelvas a correr `01` (borra las
 tablas): basta con ejecutar de nuevo `03_sp_CrearFactura.sql`, luego
-`05_invoice_series.sql` y `06_usuarios_y_sunat.sql`. Todos se pueden
-re-ejecutar sin problema.
+`05_invoice_series.sql`, `06_usuarios_y_sunat.sql` y `07_invoice_almacen.sql`.
+Todos se pueden re-ejecutar sin problema.
 
 
 
@@ -179,7 +180,11 @@ ALMACEN_API_KEY=<la misma ALMACEN_API_KEY del .env de almacen-api>
    veces la misma referencia). La respuesta trae `almacen.estado`:
    `REGISTRADA`, `PENDIENTE` (Almacén no respondió), `RECHAZADA` o `NO_APLICA`
    (sin Almacén o sin productos enlazados).
-3. Una venta `PENDIENTE` se reintenta con `POST /facturas/{id}/registrar-almacen`.
+3. El estado se guarda en `dbo.InvoiceAlmacen` (con `intentos` y
+   `ultimo_intento`), así que `GET /facturas/{id}` también lo devuelve, desde
+   cualquier dispositivo; es `null` en facturas emitidas antes de este cambio.
+4. Una venta `PENDIENTE` se reintenta con `POST /facturas/{id}/registrar-almacen`
+   (si ya está `REGISTRADA` solo devuelve el estado, sin volver a llamar a Almacén).
    También la importa `POST /sincronizacion/facturacion` de almacen-api, que lee
    `dbo.InvoiceItems` con la misma referencia, así que usar los dos caminos no
    duplica descuentos.

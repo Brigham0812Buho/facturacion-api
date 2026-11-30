@@ -6,13 +6,23 @@ de redondeo; en el JSON de salida se serializan como número.
 Los largos máximos coinciden con las columnas de SQL Server, para que un
 texto demasiado largo dé 422 y no un error de truncado en la BD.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Annotated, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, computed_field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer, computed_field, field_validator
 
 Money = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
+
+
+def _como_utc(valor: datetime) -> datetime:
+    # SQL Server guarda DATETIME2 en UTC (SYSUTCDATETIME) sin zona; se marca
+    # como UTC para que los clientes no la interpreten como hora local.
+    return valor.replace(tzinfo=timezone.utc) if valor.tzinfo is None else valor.astimezone(timezone.utc)
+
+
+# Fecha/hora que en el JSON sale con zona UTC explícita: "2026-11-30T16:10:00Z".
+FechaUtc = Annotated[datetime, AfterValidator(_como_utc)]
 
 _EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
@@ -130,7 +140,7 @@ class SunatEstadoOut(BaseModel):
     descripcion: Optional[str] = None
     observaciones: List[str] = []
     intentos: int = 0
-    ultimo_envio: Optional[datetime] = None
+    ultimo_envio: Optional[FechaUtc] = None
     tiene_xml: bool = False
     tiene_cdr: bool = False
 
@@ -139,13 +149,15 @@ class AlmacenVentaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     estado: str = Field(description="REGISTRADA | PENDIENTE | RECHAZADA | NO_APLICA")
     mensaje: Optional[str] = None
+    intentos: int = 0
+    ultimo_intento: Optional[FechaUtc] = None
 
 
 class FacturaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     cliente_id: int
-    fecha: Optional[datetime] = None
+    fecha: Optional[FechaUtc] = None
     moneda: str
     tipo_comprobante: str
     serie: Optional[str] = None
@@ -161,7 +173,8 @@ class FacturaOut(BaseModel):
     notas: Optional[str] = None
     sunat: Optional[SunatEstadoOut] = None
     almacen: Optional[AlmacenVentaOut] = Field(
-        default=None, description="Solo en POST /facturas: resultado de registrar la venta en Almacén"
+        default=None,
+        description="Registro de la venta en Almacén; null en facturas emitidas antes de guardarlo",
     )
 
 
@@ -201,7 +214,7 @@ class CertificadoOut(BaseModel):
     configurado: bool
     autofirmado: bool
     sujeto: Optional[str] = None
-    vence: Optional[datetime] = None
+    vence: Optional[FechaUtc] = None
 
 
 class SuscripcionOut(BaseModel):
@@ -222,7 +235,7 @@ class ConfiguracionSunatOut(BaseModel):
     certificado: CertificadoOut
     suscripcion: SuscripcionOut
     advertencias: List[str]
-    actualizado_en: Optional[datetime] = None
+    actualizado_en: Optional[FechaUtc] = None
     actualizado_por: Optional[str] = None
 
 

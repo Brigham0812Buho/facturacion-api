@@ -7,12 +7,13 @@ from app.domain.entities.factura import Factura
 from app.domain.entities.factura_item import LineaFactura
 from app.domain.ports.factura_port import FacturaRepository
 from app.domain.ports.sunat_port import ComprobanteSunatRepository, EnvioSunatPort, SuscripcionPort
-from app.domain.ports.almacen_port import AlmacenPort
+from app.domain.ports.almacen_port import AlmacenPort, VentaAlmacenRepository
 from app.domain.ports.producto_port import ProductoRepository
 from app.domain.services.factura_service import create_factura, get_factura
-from app.domain.services.venta_almacen_service import registrar_venta_en_almacen, verificar_stock_en_almacen
+from app.domain.services.venta_almacen_service import registrar_y_guardar, verificar_stock_en_almacen
 from app.infrastructure.db.database import get_db
 from app.infrastructure.repositories.factura_repo import SQLAlchemyFacturaRepo
+from app.infrastructure.repositories.venta_almacen_repo import SQLAlchemyVentaAlmacenRepo
 from .products import get_almacen, get_producto_repo
 from .schemas import AlmacenVentaOut, FacturaCreate, FacturaOut
 from .sunat import (
@@ -30,9 +31,15 @@ def get_factura_repo(db: Session = Depends(get_db)) -> FacturaRepository:
     return SQLAlchemyFacturaRepo(db)
 
 
-def _out(factura: Factura, sunat_repo: ComprobanteSunatRepository) -> FacturaOut:
+def get_venta_almacen_repo(db: Session = Depends(get_db)) -> VentaAlmacenRepository:
+    return SQLAlchemyVentaAlmacenRepo(db)
+
+
+def _out(factura: Factura, sunat_repo: ComprobanteSunatRepository, ventas: VentaAlmacenRepository) -> FacturaOut:
     out = FacturaOut.model_validate(factura)
     out.sunat = estado_o_pendiente(sunat_repo, factura.id)
+    registro = ventas.obtener(factura.id)
+    out.almacen = AlmacenVentaOut.model_validate(registro) if registro else None
     return out
 
 
@@ -45,6 +52,7 @@ def crear_factura(
     suscripcion: SuscripcionPort = Depends(get_suscripcion),
     productos: ProductoRepository = Depends(get_producto_repo),
     almacen: AlmacenPort = Depends(get_almacen),
+    ventas: VentaAlmacenRepository = Depends(get_venta_almacen_repo),
 ):
     """
     Si hay servicio de Almacén, primero verifica que alcance su stock (409
@@ -71,11 +79,9 @@ def crear_factura(
         tipo_comprobante=payload.tipo_comprobante,
         notas=payload.notas,
     )
-    venta = registrar_venta_en_almacen(productos, almacen, factura)
+    registrar_y_guardar(productos, almacen, ventas, factura)
     enviar_sin_fallar(factura.id, sunat_repo, gateway_factory, suscripcion)
-    out = _out(factura, sunat_repo)
-    out.almacen = AlmacenVentaOut.model_validate(venta)
-    return out
+    return _out(factura, sunat_repo, ventas)
 
 
 @router.post("/{factura_id}/registrar-almacen", response_model=AlmacenVentaOut)
@@ -84,15 +90,17 @@ def registrar_en_almacen(
     repo: FacturaRepository = Depends(get_factura_repo),
     productos: ProductoRepository = Depends(get_producto_repo),
     almacen: AlmacenPort = Depends(get_almacen),
+    ventas: VentaAlmacenRepository = Depends(get_venta_almacen_repo),
 ):
     """
-    Reintenta registrar la venta en Almacén (por ejemplo si quedó PENDIENTE).
-    Es seguro repetirlo: Almacén no descuenta dos veces la misma referencia.
+    Reintenta registrar la venta en Almacén (por ejemplo si quedó PENDIENTE)
+    y guarda el resultado. Si ya está REGISTRADA, solo la devuelve. Es seguro
+    repetirlo: Almacén no descuenta dos veces la misma referencia.
     """
     factura = get_factura(repo, factura_id)
     if not factura:
         raise HTTPException(status_code=404, detail="Factura no encontrada")
-    return AlmacenVentaOut.model_validate(registrar_venta_en_almacen(productos, almacen, factura))
+    return AlmacenVentaOut.model_validate(registrar_y_guardar(productos, almacen, ventas, factura))
 
 
 @router.get("/{factura_id}", response_model=FacturaOut)
@@ -100,8 +108,9 @@ def obtener_factura(
     factura_id: int,
     repo: FacturaRepository = Depends(get_factura_repo),
     sunat_repo: ComprobanteSunatRepository = Depends(get_sunat_repo),
+    ventas: VentaAlmacenRepository = Depends(get_venta_almacen_repo),
 ):
     factura = get_factura(repo, factura_id)
     if not factura:
         raise HTTPException(status_code=404, detail="Factura no encontrada")
-    return _out(factura, sunat_repo)
+    return _out(factura, sunat_repo, ventas)

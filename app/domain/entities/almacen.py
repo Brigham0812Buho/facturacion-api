@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from typing import List
 
@@ -56,3 +57,14 @@ class EstadoVentaAlmacen:
     PENDIENTE = "PENDIENTE"      # Almacén no respondió: reintentar (o lo importa su sincronización)
     RECHAZADA = "RECHAZADA"      # Almacén la rechazó (p. ej. sin stock): revisar
     NO_APLICA = "NO_APLICA"      # sin Almacén configurado o ningún producto enlazado
+
+
+@dataclass(frozen=True)
+class RegistroVentaAlmacen:
+    """Estado guardado del registro de una venta en Almacén (dbo.InvoiceAlmacen)."""
+
+    factura_id: int
+    estado: str
+    mensaje: str | None
+    intentos: int
+    ultimo_intento: datetime | None
