@@ -135,6 +135,12 @@ class SunatEstadoOut(BaseModel):
     tiene_cdr: bool = False
 
 
+class AlmacenVentaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    estado: str = Field(description="REGISTRADA | PENDIENTE | RECHAZADA | NO_APLICA")
+    mensaje: Optional[str] = None
+
+
 class FacturaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -154,6 +160,9 @@ class FacturaOut(BaseModel):
     items: List[FacturaItemOut]
     notas: Optional[str] = None
     sunat: Optional[SunatEstadoOut] = None
+    almacen: Optional[AlmacenVentaOut] = Field(
+        default=None, description="Solo en POST /facturas: resultado de registrar la venta en Almacén"
+    )
 
 
 # ---------- Autenticación ----------

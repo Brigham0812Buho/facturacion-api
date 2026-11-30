@@ -1,20 +1,27 @@
 """
-Adaptador HTTP del servicio de Almacén.
+Adaptador HTTP del servicio de Almacén (D:\\Proyectos\\almacen-api).
 
-Contrato provisional (el servicio aún no existe; ver README):
-    GET {ALMACEN_URL}/productos      header X-API-Key: {ALMACEN_API_KEY} (opcional)
-    200 -> [ {"id": "A-1", "sku": "SKU-001", "nombre": "Cuaderno", "precio": 8.5,
-              "stock": 40, "activo": true}, ... ]
-También acepta {"items": [...]} o {"data": [...]}, y los alias
-ref/codigo/descripcion para id/sku/nombre.
+Con ALMACEN_URL = {base}/integracion (p. ej. http://localhost:8001/integracion):
+    GET  /productos?solo_activos=false  -> [{ref|id, sku, descripcion|nombre, precio,
+                                            gravado_igv, producto_igv_rate, isc_rate,
+                                            icbper_unit, activo, stock, stock_ventas}]
+    POST /stock/verificar  {items:[{ref,cantidad}]} -> {alcanza, items:[{ref, solicitado, disponible, alcanza}]}
+    POST /ventas           {referencia, items:[{ref,cantidad}]} -> 201 (idempotente por referencia)
+Autenticación: header X-API-Key = ALMACEN_API_KEY.
+Errores: {"detail": {"code", "message"}}.
 """
 import logging
 from decimal import Decimal, InvalidOperation
 
 import httpx
 
-from app.domain.entities.almacen import ProductoAlmacen
-from app.domain.ports.almacen_port import AlmacenNoDisponibleError, AlmacenPort
+from app.domain.entities.almacen import (
+    DisponibilidadAlmacen,
+    LineaAlmacen,
+    ProductoAlmacen,
+    VerificacionStock,
+)
+from app.domain.ports.almacen_port import AlmacenNoDisponibleError, AlmacenPort, AlmacenRechazoError
 
 logger = logging.getLogger(__name__)
 
@@ -26,32 +33,59 @@ def _primero(d: dict, *claves):
     return None
 
 
-def _a_producto(d: dict) -> ProductoAlmacen:
-    ref = _primero(d, "id", "ref", "productoId", "producto_id")
-    codigo = _primero(d, "sku", "codigo", "code")
-    descripcion = _primero(d, "nombre", "descripcion", "name", "description")
-    if ref is None or codigo is None or descripcion is None:
-        raise ValueError("faltan id, sku o nombre")
+def _decimal(valor, nombre: str) -> Decimal | None:
+    if valor in (None, ""):
+        return None
     try:
-        precio = Decimal(str(_primero(d, "precio", "price", "precioUnitario") or 0)).quantize(Decimal("0.01"))
+        return Decimal(str(valor))
     except InvalidOperation:
-        raise ValueError("precio inválido")
-    stock = int(_primero(d, "stock", "cantidad", "existencias") or 0)
-    activo = d.get("activo", d.get("active", True))
+        raise ValueError(f"{nombre} inválido")
+
+
+def _a_producto(d: dict) -> ProductoAlmacen:
+    ref = _primero(d, "ref", "id", "codigo_almacen")
+    codigo = _primero(d, "sku", "codigo")
+    descripcion = _primero(d, "descripcion", "nombre", "name")
+    if ref is None or codigo is None or descripcion is None:
+        raise ValueError("faltan ref, sku o descripcion")
+    precio = _decimal(_primero(d, "precio", "price"), "precio") or Decimal("0")
+    # Lo vendible es el stock del almacén de ventas; si no viene, el total.
+    stock = int(_primero(d, "stock_ventas", "stock") or 0)
+    gravado = d.get("gravado_igv")
     return ProductoAlmacen(
         ref=str(ref)[:100],
         codigo=str(codigo).strip()[:50],
         descripcion=str(descripcion).strip()[:150],
-        precio=precio,
+        precio=precio.quantize(Decimal("0.01")),
         stock=max(stock, 0),
-        activo=bool(activo),
+        activo=bool(d.get("activo", True)),
+        gravado_igv=None if gravado is None else bool(gravado),
+        producto_igv_rate=_decimal(d.get("producto_igv_rate"), "producto_igv_rate"),
+        isc_rate=_decimal(d.get("isc_rate"), "isc_rate"),
+        icbper_unit=_decimal(d.get("icbper_unit"), "icbper_unit"),
     )
+
+
+def _error(r: httpx.Response) -> tuple[str, str]:
+    try:
+        detalle = r.json().get("detail")
+    except ValueError:
+        detalle = None
+    if isinstance(detalle, dict):
+        return str(detalle.get("code", r.status_code)), str(detalle.get("message", ""))
+    return str(r.status_code), r.text[:300]
 
 
 class AlmacenNoConfigurado(AlmacenPort):
     configurado = False
 
     def listar_productos(self):
+        raise AlmacenNoDisponibleError("ALMACEN_URL no está configurada")
+
+    def verificar_stock(self, lineas):
+        raise AlmacenNoDisponibleError("ALMACEN_URL no está configurada")
+
+    def registrar_venta(self, referencia, lineas):
         raise AlmacenNoDisponibleError("ALMACEN_URL no está configurada")
 
 
@@ -65,18 +99,30 @@ class AlmacenHttp(AlmacenPort):
         self.timeout = timeout
         self._transport = transport  # para tests
 
-    def listar_productos(self):
+    def _pedir(self, metodo: str, ruta: str, **kwargs) -> httpx.Response:
         headers = {"Accept": "application/json"}
         if self.api_key:
             headers["X-API-Key"] = self.api_key
         try:
             with httpx.Client(timeout=self.timeout, transport=self._transport) as cliente:
-                r = cliente.get(f"{self.url}/productos", headers=headers)
-            r.raise_for_status()
-            datos = r.json()
-        except (httpx.HTTPError, ValueError) as e:
+                r = cliente.request(metodo, f"{self.url}{ruta}", headers=headers, **kwargs)
+        except httpx.HTTPError as e:
             raise AlmacenNoDisponibleError(f"Almacén no disponible: {type(e).__name__}: {e}") from e
+        if r.status_code >= 500 or r.status_code in (401, 403):
+            # Caída o credenciales mal configuradas: no es culpa del comprobante.
+            codigo, mensaje = _error(r)
+            raise AlmacenNoDisponibleError(f"Almacén respondió {r.status_code} ({codigo}): {mensaje}")
+        if r.status_code >= 400:
+            codigo, mensaje = _error(r)
+            raise AlmacenRechazoError(codigo, mensaje or f"Almacén respondió {r.status_code}")
+        return r
 
+    def listar_productos(self):
+        r = self._pedir("GET", "/productos", params={"solo_activos": "false"})
+        try:
+            datos = r.json()
+        except ValueError as e:
+            raise AlmacenNoDisponibleError("Almacén respondió algo que no es JSON") from e
         if isinstance(datos, dict):
             datos = datos.get("items", datos.get("data"))
         if not isinstance(datos, list):
@@ -92,3 +138,21 @@ class AlmacenHttp(AlmacenPort):
         if descartados:
             logger.warning("Se descartaron %d productos inválidos de Almacén", descartados)
         return productos
+
+    def verificar_stock(self, lineas):
+        r = self._pedir("POST", "/stock/verificar",
+                        json={"items": [{"ref": l.ref, "cantidad": l.cantidad} for l in lineas]})
+        try:
+            items = r.json()["items"]
+            return VerificacionStock([
+                DisponibilidadAlmacen(ref=str(i["ref"]), solicitado=int(i["solicitado"]), disponible=int(i["disponible"]))
+                for i in items
+            ])
+        except (ValueError, KeyError, TypeError) as e:
+            raise AlmacenNoDisponibleError("Respuesta de verificación de stock inválida") from e
+
+    def registrar_venta(self, referencia, lineas):
+        self._pedir("POST", "/ventas", json={
+            "referencia": referencia,
+            "items": [{"ref": l.ref, "cantidad": l.cantidad} for l in lineas],
+        })

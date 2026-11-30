@@ -30,6 +30,21 @@ class Catalogo:
     aviso: str | None = None    # por qué se usó la tabla local, o conflictos
 
 
+def _aplicar_tributos(p: Producto, a: ProductoAlmacen) -> Producto:
+    """Almacén es la fuente de los datos tributarios cuando los envía (None = conservar)."""
+    cambios = {}
+    if a.gravado_igv is not None:
+        cambios["gravado_igv"] = int(a.gravado_igv)
+    if a.producto_igv_rate is not None or a.gravado_igv is not None:
+        cambios["producto_igv_rate"] = a.producto_igv_rate  # None = tasa global
+    if a.isc_rate is not None:
+        cambios["isc_rate"] = a.isc_rate
+    if a.icbper_unit is not None:
+        cambios["icbper_unit"] = a.icbper_unit
+        cambios["icbper_gravado"] = int(a.icbper_unit > 0)
+    return replace(p, **cambios)
+
+
 def _sincronizar_uno(repo: ProductoRepository, a: ProductoAlmacen) -> Producto:
     local = repo.get_by_almacen_ref(a.ref)
     if local is None:
@@ -41,17 +56,16 @@ def _sincronizar_uno(repo: ProductoRepository, a: ProductoAlmacen) -> Producto:
                 )
             local = por_sku  # primera vez: se enlaza el producto local existente
     if local is None:
-        # Producto nuevo: impuestos por defecto (gravado con IGV); se pueden
-        # ajustar luego en Facturación, Almacén no maneja datos tributarios.
-        return repo.create(Producto(
+        # Producto nuevo: impuestos de Almacén si los envía; si no, gravado con IGV.
+        return repo.create(_aplicar_tributos(Producto(
             id=None, codigo=a.codigo, descripcion=a.descripcion, precio=a.precio,
             stock=a.stock, activo=int(a.activo), almacen_producto_ref=a.ref,
-        ))
+        ), a))
 
-    actualizado = replace(
+    actualizado = _aplicar_tributos(replace(
         local, almacen_producto_ref=a.ref, descripcion=a.descripcion,
         precio=a.precio, stock=a.stock, activo=int(a.activo),
-    )
+    ), a)
     if actualizado == local:
         return local
     return repo.actualizar_desde_almacen(actualizado, MOTIVO_SYNC)

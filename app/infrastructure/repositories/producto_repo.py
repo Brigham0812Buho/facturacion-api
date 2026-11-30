@@ -72,6 +72,10 @@ class SQLAlchemyProductoRepo(ProductoRepository):
         r.precio = producto.precio
         r.stock = producto.stock
         r.activo = bool(producto.activo)
+        r.gravado_igv = bool(producto.gravado_igv)
+        r.producto_igv_rate = producto.producto_igv_rate
+        r.isc_rate = producto.isc_rate
+        r.icbper_unit = producto.icbper_unit if producto.icbper_gravado else _CERO
         if delta:
             self.db.add(StockMovement(producto_id=r.id, factura_id=None, cantidad_cambio=delta, motivo=motivo_stock))
         self.db.commit()

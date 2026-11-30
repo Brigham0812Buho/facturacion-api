@@ -147,46 +147,47 @@ crédito/débito, comunicación de baja ni consulta de CDR (`getStatusCdr`).
 
 ## Integración con el servicio de Almacén
 
-`GET /productos` (el catálogo para facturar) usa el servicio de Almacén
-cuando `ALMACEN_URL` está configurada:
+El servicio de Almacén vive en `D:\Proyectos\almacen-api` (puerto 8001). Usa
+la misma base `InvoicesDB` (esquema `alm`), los mismos usuarios y el mismo
+token: si `SECRET_KEY` es igual en los dos `.env`, el login sirve en ambos.
 
-1. Pide `GET {ALMACEN_URL}/productos` (timeout `ALMACEN_TIMEOUT`, 3 s por defecto).
-2. Cada producto se **enlaza** con su fila local por `AlmacenProductoRef`
-   (o por SKU la primera vez) o se **crea** si no existe, con IGV gravado por
-   defecto. Esto es necesario porque `sp_CrearFactura` trabaja con el id, los
-   impuestos y el stock locales. El nombre, precio, stock y estado activo se
-   actualizan desde Almacén; los cambios de stock quedan en
+Configuración en el `.env` de facturación:
+
+```
+ALMACEN_URL=http://127.0.0.1:8001/integracion
+ALMACEN_API_KEY=<la misma ALMACEN_API_KEY del .env de almacen-api>
+```
+
+### Catálogo (`GET /productos`)
+1. Pide `GET {ALMACEN_URL}/productos?solo_activos=false`.
+2. Enlaza cada producto con su fila de `dbo.Products` por `AlmacenProductoRef`
+   (o por SKU la primera vez), o la crea si no existe, porque `sp_CrearFactura`
+   trabaja con el id, los impuestos y el stock locales. Copia nombre, precio,
+   stock **vendible** (almacén de ventas), estado activo e **impuestos**
+   (IGV/exonerado, ISC, ICBPER). Los cambios de stock quedan en
    `StockMovementLog` con motivo `SYNC_ALMACEN`.
-3. Devuelve solo los productos de Almacén.
+3. Si Almacén no está configurado, falla o responde algo inválido, se usa la
+   tabla local. El header `X-Catalogo-Origen` (`almacen` | `local`) y el campo
+   `origen` de cada producto indican cuál se usó.
 
-Si Almacén no está configurado, falla o responde algo inválido, se devuelve
-la tabla local `dbo.Products` tal cual. El header `X-Catalogo-Origen`
-(`almacen` | `local`) indica cuál se usó, y cada producto trae `origen`.
-Un SKU que ya está enlazado a otro producto de Almacén no se sobrescribe
-(se registra un aviso en el log).
+### Ventas (`POST /facturas`)
+1. **Antes de emitir** pide `POST {ALMACEN_URL}/stock/verificar`. Si no alcanza,
+   responde 409 `INSUFFICIENT_STOCK` y **no** se crea la factura. Si Almacén no
+   responde, decide el stock local.
+2. **Después de emitir** registra la venta con `POST {ALMACEN_URL}/ventas`,
+   usando como referencia el número del comprobante (Almacén no descuenta dos
+   veces la misma referencia). La respuesta trae `almacen.estado`:
+   `REGISTRADA`, `PENDIENTE` (Almacén no respondió), `RECHAZADA` o `NO_APLICA`
+   (sin Almacén o sin productos enlazados).
+3. Una venta `PENDIENTE` se reintenta con `POST /facturas/{id}/registrar-almacen`.
+   También la importa `POST /sincronizacion/facturacion` de almacen-api, que lee
+   `dbo.InvoiceItems` con la misma referencia, así que usar los dos caminos no
+   duplica descuentos.
 
-### Contrato que debe implementar el servicio de Almacén
+Probado con los dos servicios corriendo juntos sobre SQL Server (LocalDB).
 
-```
-GET {ALMACEN_URL}/productos
-Header: X-API-Key: {ALMACEN_API_KEY}     (si se configura)
-
-200 OK
-[
-  {"id": "A-1", "sku": "SKU-001", "nombre": "Cuaderno A4", "precio": 8.50,
-   "stock": 40, "activo": true}
-]
-```
-
-- `id`, `sku` y `nombre` son obligatorios; los productos sin ellos se descartan.
-- `precio` (sin IGV) y `stock` son numéricos; `activo` es opcional (por defecto `true`).
-- También se aceptan `{"items": [...]}` o `{"data": [...]}`, y los alias
-  `ref`/`codigo`/`descripcion`.
-
-**Pendiente:** hoy Facturación descuenta su stock local al vender, pero
-Almacén no se entera; la siguiente lectura del catálogo vuelve a copiar el
-stock de Almacén. Cuando exista el servicio, Facturación debería avisarle
-cada venta (p. ej. `POST {ALMACEN_URL}/movimientos` o una cola de mensajes).
+**Pendiente:** Facturación todavía no anula comprobantes; cuando lo haga,
+deberá llamar a `POST {ALMACEN_URL}/ventas/{referencia}/anular`.
 
 ## Requisitos en Windows
 

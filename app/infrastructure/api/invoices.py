@@ -7,10 +7,14 @@ from app.domain.entities.factura import Factura
 from app.domain.entities.factura_item import LineaFactura
 from app.domain.ports.factura_port import FacturaRepository
 from app.domain.ports.sunat_port import ComprobanteSunatRepository, EnvioSunatPort, SuscripcionPort
+from app.domain.ports.almacen_port import AlmacenPort
+from app.domain.ports.producto_port import ProductoRepository
 from app.domain.services.factura_service import create_factura, get_factura
+from app.domain.services.venta_almacen_service import registrar_venta_en_almacen, verificar_stock_en_almacen
 from app.infrastructure.db.database import get_db
 from app.infrastructure.repositories.factura_repo import SQLAlchemyFacturaRepo
-from .schemas import FacturaCreate, FacturaOut
+from .products import get_almacen, get_producto_repo
+from .schemas import AlmacenVentaOut, FacturaCreate, FacturaOut
 from .sunat import (
     enviar_sin_fallar,
     estado_o_pendiente,
@@ -39,8 +43,16 @@ def crear_factura(
     sunat_repo: ComprobanteSunatRepository = Depends(get_sunat_repo),
     gateway_factory: Callable[[], EnvioSunatPort] = Depends(get_gateway_factory),
     suscripcion: SuscripcionPort = Depends(get_suscripcion),
+    productos: ProductoRepository = Depends(get_producto_repo),
+    almacen: AlmacenPort = Depends(get_almacen),
 ):
     """
+    Si hay servicio de Almacén, primero verifica que alcance su stock (409
+    INSUFFICIENT_STOCK si no; si Almacén no responde, decide el stock local).
+    Después de emitir registra la venta en Almacén: `almacen.estado` =
+    REGISTRADA | PENDIENTE (reintentar con POST /facturas/{id}/registrar-almacen)
+    | RECHAZADA | NO_APLICA.
+
     Crea la factura y la envía a SUNAT según el modo configurado
     (simulación / beta / producción). Si el envío falla, la factura igual se
     crea y `sunat.estado` queda en PENDIENTE o ERROR para reenviarla con
@@ -50,15 +62,37 @@ def crear_factura(
     CUSTOMER_NOT_FOUND / PRODUCT_NOT_FOUND (404), INSUFFICIENT_STOCK /
     PRODUCT_INACTIVE (409), INVALID_CUSTOMER_DOC (422: FACTURA sin RUC).
     """
+    lineas = [LineaFactura(producto_id=i.producto_id, cantidad=i.cantidad) for i in payload.items]
+    verificar_stock_en_almacen(productos, almacen, lineas)
     factura = create_factura(
         repo,
         cliente_id=payload.cliente_id,
-        items=[LineaFactura(producto_id=i.producto_id, cantidad=i.cantidad) for i in payload.items],
+        items=lineas,
         tipo_comprobante=payload.tipo_comprobante,
         notas=payload.notas,
     )
+    venta = registrar_venta_en_almacen(productos, almacen, factura)
     enviar_sin_fallar(factura.id, sunat_repo, gateway_factory, suscripcion)
-    return _out(factura, sunat_repo)
+    out = _out(factura, sunat_repo)
+    out.almacen = AlmacenVentaOut.model_validate(venta)
+    return out
+
+
+@router.post("/{factura_id}/registrar-almacen", response_model=AlmacenVentaOut)
+def registrar_en_almacen(
+    factura_id: int,
+    repo: FacturaRepository = Depends(get_factura_repo),
+    productos: ProductoRepository = Depends(get_producto_repo),
+    almacen: AlmacenPort = Depends(get_almacen),
+):
+    """
+    Reintenta registrar la venta en Almacén (por ejemplo si quedó PENDIENTE).
+    Es seguro repetirlo: Almacén no descuenta dos veces la misma referencia.
+    """
+    factura = get_factura(repo, factura_id)
+    if not factura:
+        raise HTTPException(status_code=404, detail="Factura no encontrada")
+    return AlmacenVentaOut.model_validate(registrar_venta_en_almacen(productos, almacen, factura))
 
 
 @router.get("/{factura_id}", response_model=FacturaOut)

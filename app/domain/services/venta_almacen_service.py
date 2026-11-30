@@ -1,0 +1,87 @@
+"""
+Ventas de Facturación hacia el servicio de Almacén.
+
+1. Antes de emitir: si Almacén responde y no alcanza el stock del almacén de
+   ventas, NO se emite (409). Si Almacén no responde, se emite igual con el
+   stock local (sp_CrearFactura lo valida).
+2. Después de emitir: se registra la venta en Almacén con el número del
+   comprobante como referencia (idempotente allá). Si falla, queda PENDIENTE:
+   se reintenta con POST /facturas/{id}/registrar-almacen, o la importa la
+   sincronización por base de datos de Almacén (misma referencia, no duplica).
+
+Solo se envían los productos enlazados (AlmacenProductoRef); los locales se omiten.
+"""
+import logging
+from dataclasses import dataclass
+from typing import Iterable, List
+
+from app.domain.entities.almacen import EstadoVentaAlmacen, LineaAlmacen
+from app.domain.entities.factura import Factura
+from app.domain.entities.factura_item import LineaFactura
+from app.domain.exceptions import InsufficientStockError
+from app.domain.ports.almacen_port import AlmacenNoDisponibleError, AlmacenPort, AlmacenRechazoError
+from app.domain.ports.producto_port import ProductoRepository
+from app.domain.services.factura_service import agrupar_lineas
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ResultadoVentaAlmacen:
+    estado: str
+    mensaje: str | None = None
+
+
+def _enlazadas(repo: ProductoRepository, lineas: Iterable[LineaFactura]) -> List[tuple[LineaAlmacen, str]]:
+    """(línea para Almacén, nombre del producto) de los productos enlazados."""
+    resultado = []
+    for linea in lineas:
+        producto = repo.get(linea.producto_id)
+        if producto is not None and producto.almacen_producto_ref:
+            resultado.append((LineaAlmacen(producto.almacen_producto_ref, linea.cantidad), producto.descripcion))
+    return resultado
+
+
+def verificar_stock_en_almacen(repo: ProductoRepository, almacen: AlmacenPort,
+                               lineas: Iterable[LineaFactura]) -> None:
+    if not almacen.configurado:
+        return
+    enlazadas = _enlazadas(repo, agrupar_lineas(lineas))
+    if not enlazadas:
+        return
+    try:
+        verificacion = almacen.verificar_stock([l for l, _ in enlazadas])
+    except AlmacenNoDisponibleError as e:
+        logger.warning("No se pudo verificar stock en Almacén; se usa el stock local: %s", e)
+        return
+    except AlmacenRechazoError as e:
+        logger.warning("Almacén rechazó la verificación de stock (%s): %s", e.codigo, e)
+        return  # p. ej. producto desconocido allá: decide el stock local
+    nombres = {l.ref: nombre for l, nombre in enlazadas}
+    for item in verificacion.items:
+        if not item.alcanza:
+            nombre = nombres.get(item.ref, item.ref)
+            raise InsufficientStockError(
+                nombre,
+                f"Stock insuficiente en Almacén para: {nombre} (disponible {item.disponible}, solicitado {item.solicitado})",
+            )
+
+
+def registrar_venta_en_almacen(repo: ProductoRepository, almacen: AlmacenPort,
+                               factura: Factura) -> ResultadoVentaAlmacen:
+    if not almacen.configurado:
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "Almacén no configurado")
+    lineas = [LineaFactura(i.producto_id, i.cantidad) for i in factura.items]
+    enlazadas = _enlazadas(repo, lineas)
+    if not enlazadas:
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "Ningún producto está enlazado a Almacén")
+    referencia = factura.numero_completo or f"FACT-{factura.id}"
+    try:
+        almacen.registrar_venta(referencia, [l for l, _ in enlazadas])
+    except AlmacenNoDisponibleError as e:
+        logger.warning("Venta %s no registrada en Almacén (pendiente): %s", referencia, e)
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.PENDIENTE, "Almacén no respondió; reintenta más tarde")
+    except AlmacenRechazoError as e:
+        logger.error("Almacén rechazó la venta %s (%s): %s", referencia, e.codigo, e)
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.RECHAZADA, f"{e.codigo}: {e}")
+    return ResultadoVentaAlmacen(EstadoVentaAlmacen.REGISTRADA, f"Stock descontado en Almacén ({referencia})")

@@ -23,7 +23,7 @@ class ProductoRepository(ABC):
     @abstractmethod
     def actualizar_desde_almacen(self, producto: Producto, motivo_stock: str) -> Producto:
         """
-        Guarda ref, descripción, precio, stock y estado activo del producto.
+        Guarda ref, descripción, precio, stock, estado activo e impuestos.
         Si el stock cambia, registra el movimiento con `motivo_stock`.
         """
         ...
