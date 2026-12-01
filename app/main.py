@@ -61,4 +61,4 @@ app.include_router(sunat_router)  # cada ruta declara su propia autenticación/r
 
 @app.get("/ping")
 def ping():
-    return {"msg": "pong"}
+    return {"msg": "pong", "almacen": config.ALMACEN_MODO}
