@@ -31,7 +31,9 @@ from .schemas import (
     SunatEstadoOut,
     SuscripcionOut,
 )
-from .security import get_usuario_actual, require_admin
+from .security import (
+    COMPROBANTES_EMITIR, COMPROBANTES_VER, SUNAT_CONFIGURAR, require_admin, requiere_permiso,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -111,7 +113,7 @@ def _config_out(s: SunatSettings, suscripcion: SuscripcionPort) -> Configuracion
 # ---------- configuración ----------
 @router.get("/sunat/configuracion", response_model=ConfiguracionSunatOut, tags=["SUNAT"])
 def ver_configuracion(
-    _: Usuario = Depends(get_usuario_actual),
+    _: Usuario = Depends(requiere_permiso(SUNAT_CONFIGURAR, COMPROBANTES_EMITIR)),
     servicio: ServicioConfiguracionSunat = Depends(get_servicio_config),
 ):
     """La clave SOL y la contraseña del certificado nunca se devuelven."""
@@ -173,7 +175,7 @@ def borrar_certificado(
 @router.get("/facturas/{factura_id}/sunat", response_model=SunatEstadoOut, tags=["SUNAT"])
 def estado_sunat(
     factura_id: int,
-    _: Usuario = Depends(get_usuario_actual),
+    _: Usuario = Depends(requiere_permiso(COMPROBANTES_VER)),
     repo: ComprobanteSunatRepository = Depends(get_sunat_repo),
 ):
     return estado_o_pendiente(repo, factura_id)
@@ -182,7 +184,7 @@ def estado_sunat(
 @router.post("/facturas/{factura_id}/enviar-sunat", response_model=SunatEstadoOut, tags=["SUNAT"])
 def reenviar_sunat(
     factura_id: int,
-    _: Usuario = Depends(get_usuario_actual),
+    _: Usuario = Depends(requiere_permiso(COMPROBANTES_EMITIR)),
     repo: ComprobanteSunatRepository = Depends(get_sunat_repo),
     gateway_factory: Callable[[], EnvioSunatPort] = Depends(get_gateway_factory),
     suscripcion: SuscripcionPort = Depends(get_suscripcion),
@@ -198,7 +200,7 @@ def reenviar_sunat(
 @router.get("/facturas/{factura_id}/sunat/xml", tags=["SUNAT"], response_class=Response)
 def descargar_xml(
     factura_id: int,
-    _: Usuario = Depends(get_usuario_actual),
+    _: Usuario = Depends(requiere_permiso(COMPROBANTES_VER)),
     repo: ComprobanteSunatRepository = Depends(get_sunat_repo),
 ):
     return _archivo(repo, factura_id, "xml", "application/xml", ".xml")
@@ -207,7 +209,7 @@ def descargar_xml(
 @router.get("/facturas/{factura_id}/sunat/cdr", tags=["SUNAT"], response_class=Response)
 def descargar_cdr(
     factura_id: int,
-    _: Usuario = Depends(get_usuario_actual),
+    _: Usuario = Depends(requiere_permiso(COMPROBANTES_VER)),
     repo: ComprobanteSunatRepository = Depends(get_sunat_repo),
 ):
     return _archivo(repo, factura_id, "cdr", "application/zip", ".zip", prefijo="R-")

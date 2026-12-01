@@ -14,6 +14,7 @@ from app.domain.services.producto_service import (
 from app.infrastructure.db.database import get_db
 from app.infrastructure.repositories.producto_repo import SQLAlchemyProductoRepo
 from .schemas import AjusteStock, ProductoCreate, ProductoOut
+from .security import PRODUCTOS_EDITAR, PRODUCTOS_VER, requiere_permiso
 
 router = APIRouter()
 
@@ -37,7 +38,7 @@ def get_almacen_respaldo() -> AlmacenPort | None:
     return None
 
 
-@router.post("", response_model=ProductoOut, status_code=201)
+@router.post("", response_model=ProductoOut, status_code=201, dependencies=[Depends(requiere_permiso(PRODUCTOS_EDITAR))])
 def crear_producto(payload: ProductoCreate, repo: ProductoRepository = Depends(get_producto_repo)):
     return create_producto(
         repo,
@@ -54,7 +55,7 @@ def crear_producto(payload: ProductoCreate, repo: ProductoRepository = Depends(g
     )
 
 
-@router.get("", response_model=list[ProductoOut])
+@router.get("", response_model=list[ProductoOut], dependencies=[Depends(requiere_permiso(PRODUCTOS_VER))])
 def listar_productos(
     response: Response,
     repo: ProductoRepository = Depends(get_producto_repo),
@@ -74,7 +75,7 @@ def listar_productos(
     return catalogo.productos
 
 
-@router.get("/{producto_id}", response_model=ProductoOut)
+@router.get("/{producto_id}", response_model=ProductoOut, dependencies=[Depends(requiere_permiso(PRODUCTOS_VER))])
 def obtener_producto(producto_id: int, repo: ProductoRepository = Depends(get_producto_repo)):
     producto = get_producto(repo, producto_id)
     if not producto:
@@ -82,7 +83,7 @@ def obtener_producto(producto_id: int, repo: ProductoRepository = Depends(get_pr
     return producto
 
 
-@router.post("/{producto_id}/ajustar-stock", response_model=ProductoOut)
+@router.post("/{producto_id}/ajustar-stock", response_model=ProductoOut, dependencies=[Depends(requiere_permiso(PRODUCTOS_EDITAR))])
 def ajustar_stock_producto(
     producto_id: int,
     payload: AjusteStock,

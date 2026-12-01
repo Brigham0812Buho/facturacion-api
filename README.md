@@ -66,6 +66,32 @@ demo**; cambia esas contraseñas antes de usar datos reales):
 Las integraciones entre servicios pueden usar `X-API-Key` si se define
 `API_KEY` en el `.env` (sin acceso a la configuración SUNAT).
 
+### Permisos por pantalla y acción (erp-gateway)
+
+La API acepta también el token del gateway (`D:\Proyectos\erp-gateway`, emisor
+`GATEWAY_JWT_ISSUER`). Exige que el usuario siga activo en `seg.Usuarios` con la misma
+`VersionToken`, que tenga algún permiso `facturacion.*` y el permiso exacto del endpoint.
+Mientras `TOKENS_LEGACY=true` sigue valiendo el token propio de `POST /auth/login`, y su rol
+se traduce así:
+
+- ADMIN: todos los permisos.
+- VENDEDOR: comprobantes ver y emitir; clientes ver y editar; productos ver y editar; reportes.
+- API key: todo menos `sunat:configurar`.
+
+`/auth/login` y `/auth/me` devuelven `permisos`.
+
+| Permiso | Endpoints |
+|---|---|
+| `facturacion.comprobantes:ver` | `GET /facturas/{id}`, `/facturas/{id}/sunat`, `.../sunat/xml`, `.../sunat/cdr` |
+| `facturacion.comprobantes:emitir` | `POST /facturas`, `.../registrar-almacen`, `.../enviar-sunat`; también ver `GET /sunat/configuracion` |
+| `facturacion.clientes:ver` / `:editar` | `GET /clientes*` / `POST /clientes` |
+| `facturacion.productos:ver` / `:editar` | `GET /productos*` / `POST /productos`, `.../ajustar-stock` |
+| `facturacion.sunat:configurar` | `GET`, `PUT /sunat/configuracion`, certificado (`PUT`, `DELETE`) |
+| `facturacion.reportes:ver` | `GET /reportes/ventas-resumen` (dashboard del gateway; hoy y mes en hora de Perú) |
+| `facturacion.comprobantes:anular` | reservado (aún no hay endpoint de anulación) |
+
+Pruebas de autenticación y permisos: `.venv\Scripts\python -m pytest -q` (SQLite en memoria).
+
 ## 4. Endpoints
 
 - `POST /auth/login`, `GET /auth/me`

@@ -10,3 +10,5 @@ cryptography>=42
 lxml>=5.0
 signxml>=4.0
 httpx>=0.27
+# Pruebas
+pytest>=8

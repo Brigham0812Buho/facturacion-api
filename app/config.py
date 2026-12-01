@@ -94,6 +94,12 @@ SECRET_KEY: str = _require_secret_key()
 # el header X-API-Key. Las personas entran con usuario y contraseña (JWT).
 API_KEY: str | None = _optional_api_key()
 JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
+# Tokens del gateway (erp-gateway): emisor esperado. Llevan los permisos del usuario.
+GATEWAY_JWT_ISSUER: str = (os.getenv("GATEWAY_JWT_ISSUER") or "erp-gateway").strip()
+# Aceptar también los tokens propios (POST /auth/login, emisor facturacion-api) mientras dure la migración.
+TOKENS_LEGACY: bool = (os.getenv("TOKENS_LEGACY") or "true").strip().lower() in ("1", "true", "yes", "si", "sí")
+# "Hoy" y "mes" de GET /reportes/ventas-resumen en hora local (Perú = -5).
+ZONA_UTC_OFFSET: float = float(os.getenv("ZONA_UTC_OFFSET", "-5"))
 # Orígenes permitidos para CORS, separados por coma. Vacío = ninguno
 # (solo llamadas servidor-a-servidor o desde el mismo origen).
 CORS_ORIGINS: list[str] = _parse_origins(os.getenv("CORS_ORIGINS"))

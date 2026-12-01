@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class Rol:
@@ -14,3 +14,5 @@ class Usuario:
     nombre: str
     rol: str
     activo: bool = True
+    # Permisos `facturacion.pantalla:accion` (del token del gateway o traducidos del rol).
+    permisos: frozenset[str] = field(default_factory=frozenset)

@@ -190,6 +190,12 @@ class UsuarioOut(BaseModel):
     usuario: str
     nombre: str
     rol: str
+    permisos: List[str] = Field(default_factory=list, description="facturacion.pantalla:accion")
+
+    @field_validator("permisos", mode="before")
+    @classmethod
+    def _ordenar(cls, v):
+        return sorted(v or [])
 
 
 class TokenOut(BaseModel):

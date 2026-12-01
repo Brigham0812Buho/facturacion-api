@@ -6,6 +6,7 @@ from app.domain.services.cliente_service import create_cliente, get_cliente, lis
 from app.infrastructure.db.database import get_db
 from app.infrastructure.repositories.cliente_repo import SQLAlchemyClienteRepo
 from .schemas import ClienteCreate, ClienteOut
+from .security import CLIENTES_EDITAR, CLIENTES_VER, requiere_permiso
 
 router = APIRouter()
 
@@ -14,7 +15,7 @@ def get_cliente_repo(db: Session = Depends(get_db)) -> ClienteRepository:
     return SQLAlchemyClienteRepo(db)
 
 
-@router.post("", response_model=ClienteOut, status_code=201)
+@router.post("", response_model=ClienteOut, status_code=201, dependencies=[Depends(requiere_permiso(CLIENTES_EDITAR))])
 def crear_cliente(payload: ClienteCreate, repo: ClienteRepository = Depends(get_cliente_repo)):
     return create_cliente(
         repo,
@@ -27,12 +28,12 @@ def crear_cliente(payload: ClienteCreate, repo: ClienteRepository = Depends(get_
     )
 
 
-@router.get("", response_model=list[ClienteOut])
+@router.get("", response_model=list[ClienteOut], dependencies=[Depends(requiere_permiso(CLIENTES_VER))])
 def listar_clientes(repo: ClienteRepository = Depends(get_cliente_repo)):
     return list_clientes(repo)
 
 
-@router.get("/{cliente_id}", response_model=ClienteOut)
+@router.get("/{cliente_id}", response_model=ClienteOut, dependencies=[Depends(requiere_permiso(CLIENTES_VER))])
 def obtener_cliente(cliente_id: int, repo: ClienteRepository = Depends(get_cliente_repo)):
     cliente = get_cliente(repo, cliente_id)
     if not cliente:

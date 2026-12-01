@@ -7,6 +7,7 @@ from app import config
 from .infrastructure.api import clients, invoices, products
 from .infrastructure.api.auth import router as auth_router
 from .infrastructure.api.errors import register_exception_handlers
+from .infrastructure.api.reportes import router as reportes_router
 from .infrastructure.api.security import get_usuario_actual
 from .infrastructure.api.sunat import router as sunat_router
 from .infrastructure.sunat.settings import validar_env_al_arrancar
@@ -56,7 +57,8 @@ app.include_router(auth_router, prefix="/auth", tags=["Autenticación"])
 app.include_router(clients, prefix="/clientes", tags=["Clientes"], dependencies=_auth)
 app.include_router(products, prefix="/productos", tags=["Productos"], dependencies=_auth)
 app.include_router(invoices, prefix="/facturas", tags=["Facturas"], dependencies=_auth)
-app.include_router(sunat_router)  # cada ruta declara su propia autenticación/rol
+app.include_router(sunat_router)  # cada ruta declara su propio permiso
+app.include_router(reportes_router)
 
 
 @app.get("/ping")

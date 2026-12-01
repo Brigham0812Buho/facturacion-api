@@ -25,11 +25,20 @@ def crear_token(usuario_id: int, usuario: str, rol: str) -> tuple[str, int]:
 
 
 def leer_token(token: str) -> dict | None:
-    """Payload del token, o None si es inválido o venció."""
+    """Payload del token, o None si es inválido, venció o el emisor no se acepta.
+
+    Emisores aceptados: el del gateway (GATEWAY_JWT_ISSUER) y, mientras dure la
+    migración (TOKENS_LEGACY), el propio `facturacion-api`."""
+    emisores = {config.GATEWAY_JWT_ISSUER} | ({_EMISOR} if config.TOKENS_LEGACY else set())
     try:
-        return jwt.decode(
-            token, config.SECRET_KEY, algorithms=[_ALGORITMO], issuer=_EMISOR,
-            options={"require": ["exp", "sub", "iss"]},
+        payload = jwt.decode(
+            token, config.SECRET_KEY, algorithms=[_ALGORITMO],
+            options={"require": ["exp", "sub", "iss"], "verify_iss": False},
         )
     except jwt.PyJWTError:
         return None
+    return payload if payload.get("iss") in emisores else None
+
+
+def es_del_gateway(payload: dict) -> bool:
+    return payload.get("iss") == config.GATEWAY_JWT_ISSUER

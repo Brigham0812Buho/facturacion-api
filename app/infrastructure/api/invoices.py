@@ -16,6 +16,7 @@ from app.infrastructure.repositories.factura_repo import SQLAlchemyFacturaRepo
 from app.infrastructure.repositories.venta_almacen_repo import SQLAlchemyVentaAlmacenRepo
 from .products import get_almacen, get_producto_repo
 from .schemas import AlmacenVentaOut, FacturaCreate, FacturaOut
+from .security import COMPROBANTES_EMITIR, COMPROBANTES_VER, requiere_permiso
 from .sunat import (
     enviar_sin_fallar,
     estado_o_pendiente,
@@ -43,7 +44,7 @@ def _out(factura: Factura, sunat_repo: ComprobanteSunatRepository, ventas: Venta
     return out
 
 
-@router.post("", response_model=FacturaOut, status_code=201)
+@router.post("", response_model=FacturaOut, status_code=201, dependencies=[Depends(requiere_permiso(COMPROBANTES_EMITIR))])
 def crear_factura(
     payload: FacturaCreate,
     repo: FacturaRepository = Depends(get_factura_repo),
@@ -84,7 +85,7 @@ def crear_factura(
     return _out(factura, sunat_repo, ventas)
 
 
-@router.post("/{factura_id}/registrar-almacen", response_model=AlmacenVentaOut)
+@router.post("/{factura_id}/registrar-almacen", response_model=AlmacenVentaOut, dependencies=[Depends(requiere_permiso(COMPROBANTES_EMITIR))])
 def registrar_en_almacen(
     factura_id: int,
     repo: FacturaRepository = Depends(get_factura_repo),
@@ -103,7 +104,7 @@ def registrar_en_almacen(
     return AlmacenVentaOut.model_validate(registrar_y_guardar(productos, almacen, ventas, factura))
 
 
-@router.get("/{factura_id}", response_model=FacturaOut)
+@router.get("/{factura_id}", response_model=FacturaOut, dependencies=[Depends(requiere_permiso(COMPROBANTES_VER))])
 def obtener_factura(
     factura_id: int,
     repo: FacturaRepository = Depends(get_factura_repo),

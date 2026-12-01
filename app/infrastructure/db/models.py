@@ -126,6 +126,18 @@ class Usuario(Base):
     activo = Column("IsActive", Boolean, nullable=False, default=True)
 
 
+class UsuarioSeg(Base):
+    """seg.Usuarios del gateway (erp-gateway): solo para validar sus tokens (activo y versión)."""
+    __tablename__ = "Usuarios"
+    __table_args__ = {"schema": "seg"}
+
+    id = Column("Id", Integer, primary_key=True)
+    usuario = Column("Usuario", String(50), nullable=False)
+    nombre = Column("Nombre", String(150), nullable=False)
+    activo = Column("Activo", Boolean, nullable=False, default=True)
+    version_token = Column("VersionToken", Integer, nullable=False, default=1)
+
+
 class SunatConfig(Base):
     """Fila única (Id = 1) con la configuración SUNAT editada desde la app."""
 
