@@ -105,6 +105,34 @@ ZONA_UTC_OFFSET: float = float(os.getenv("ZONA_UTC_OFFSET", "-5"))
 CORS_ORIGINS: list[str] = _parse_origins(os.getenv("CORS_ORIGINS"))
 TAX_IGV_RATE: str = os.getenv("TAX_IGV_RATE", "0.18")
 
+# ---------- Pagos (Izipay) ----------
+# IZIPAY_MODO: sandbox (pruebas) | produccion. Con credenciales vacías se usa
+# el simulador local (terminal de prueba) y nunca se llama a Izipay.
+IZIPAY_MODO: str = (os.getenv("IZIPAY_MODO") or "sandbox").strip().lower()
+if IZIPAY_MODO not in ("sandbox", "produccion"):
+    raise RuntimeError(f"IZIPAY_MODO inválido: {IZIPAY_MODO!r} (usa sandbox o produccion)")
+IZIPAY_SHOP_ID: str | None = (os.getenv("IZIPAY_SHOP_ID") or "").strip() or None
+IZIPAY_API_KEY: str | None = (os.getenv("IZIPAY_API_KEY") or "").strip() or None
+IZIPAY_PUBLIC_KEY: str | None = (os.getenv("IZIPAY_PUBLIC_KEY") or "").strip() or None
+IZIPAY_HASH_KEY: str | None = (os.getenv("IZIPAY_HASH_KEY") or "").strip() or None
+IZIPAY_URL: str = (
+    os.getenv("IZIPAY_URL")
+    or ("https://api.micuentaweb.pe" if IZIPAY_MODO == "produccion" else "https://sandbox-api.micuentaweb.pe")
+).rstrip("/")
+IZIPAY_TIMEOUT: float = float(os.getenv("IZIPAY_TIMEOUT", "15"))
+# El simulador se activa solo si no hay credenciales de servidor configuradas.
+IZIPAY_SIMULADO: bool = not (IZIPAY_SHOP_ID and IZIPAY_API_KEY)
+# En producción nunca se cae al simulador (aprobaría tarjetas de prueba) ni se
+# aceptan confirmaciones sin la clave HMAC: falta algo y el servicio no arranca.
+if IZIPAY_MODO == "produccion":
+    _faltan = [nombre for nombre, valor in (
+        ("IZIPAY_SHOP_ID", IZIPAY_SHOP_ID),
+        ("IZIPAY_API_KEY", IZIPAY_API_KEY),
+        ("IZIPAY_HASH_KEY", IZIPAY_HASH_KEY),
+    ) if not valor]
+    if _faltan:
+        raise RuntimeError(f"IZIPAY_MODO=produccion requiere {', '.join(_faltan)}")
+
 # Servicio de Almacén (catálogo y stock). Vacío = se usa solo dbo.Products.
 ALMACEN_URL: str | None = (os.getenv("ALMACEN_URL") or "").strip() or None
 ALMACEN_API_KEY: str | None = (os.getenv("ALMACEN_API_KEY") or "").strip() or None

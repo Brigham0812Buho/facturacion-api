@@ -8,7 +8,7 @@ texto demasiado largo dé 422 y no un error de truncado en la BD.
 """
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer, computed_field, field_validator
 
@@ -153,6 +153,33 @@ class AlmacenVentaOut(BaseModel):
     ultimo_intento: Optional[FechaUtc] = None
 
 
+class FacturaListItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    cliente_id: int
+    cliente_nombre: Optional[str] = None
+    fecha: Optional[FechaUtc] = None
+    moneda: str
+    tipo_comprobante: str
+    serie: Optional[str] = None
+    numero: Optional[str] = None
+    numero_completo: Optional[str] = None
+    estado: str
+    subtotal: Money
+    igv: Money
+    isc: Money
+    icbper: Money
+    total: Money
+    notas: Optional[str] = None
+
+
+class FacturaListOut(BaseModel):
+    items: List[FacturaListItemOut]
+    total: int
+    skip: int
+    limit: int
+
+
 class FacturaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -176,6 +203,137 @@ class FacturaOut(BaseModel):
         default=None,
         description="Registro de la venta en Almacén; null en facturas emitidas antes de guardarlo",
     )
+
+
+# ---------- Pagos ----------
+class PagoCreate(_Entrada):
+    monto: Optional[Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]] = Field(
+        default=None, description="Monto a cobrar; null = saldo pendiente de la factura"
+    )
+    metodo: Literal["TARJETA", "YAPE", "PLIN", "EFECTIVO", "TRANSFERENCIA"] = "TARJETA"
+
+
+class PagoTarjetaIn(_Entrada):
+    numero: str = Field(min_length=13, max_length=23, description="Solo se usa en el simulador")
+    vencimiento: str = Field(min_length=4, max_length=7, description="MM/AA")
+    cvv: str = Field(min_length=3, max_length=4)
+    titular: str = Field(min_length=1, max_length=150)
+    cuotas: int = Field(default=1, ge=1, le=36)
+
+
+class PagoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    factura_id: int
+    monto: Money
+    moneda: str
+    metodo: str
+    estado: str = Field(description="PENDIENTE | APROBADO | RECHAZADO | ANULADO | ERROR")
+    proveedor: str
+    modo: str
+    referencia: Optional[str] = None
+    external_id: Optional[str] = None
+    autorizacion: Optional[str] = None
+    marca: Optional[str] = None
+    ultimos4: Optional[str] = None
+    cuotas: int = 1
+    error_codigo: Optional[str] = None
+    error_mensaje: Optional[str] = None
+    creado_en: Optional[FechaUtc] = None
+    actualizado_en: Optional[FechaUtc] = None
+
+
+class SesionPagoOut(BaseModel):
+    pago: PagoOut
+    simulado: bool
+    form_token: Optional[str] = None
+    public_key: Optional[str] = None
+    js_url: Optional[str] = None
+    mensaje: Optional[str] = None
+
+
+class EstadoCuentaOut(BaseModel):
+    factura_id: int
+    numero: Optional[str] = None
+    total: Money
+    pagado: Money
+    notas_credito: Money
+    notas_debito: Money
+    saldo: Money
+    pagos: List[PagoOut] = []
+
+
+class IzipayConfigOut(BaseModel):
+    proveedor: str = "IZIPAY"
+    modo: str
+    simulado: bool
+    public_key: Optional[str] = None
+    js_url: Optional[str] = None
+    tarjetas_prueba: List[dict] = []
+
+
+# ---------- Notas de crédito / débito ----------
+class NotaItemIn(_Entrada):
+    producto_id: int = Field(gt=0)
+    cantidad: int = Field(gt=0)
+
+
+class NotaCreate(_Entrada):
+    tipo: Literal["CREDITO", "DEBITO"]
+    motivo_codigo: str = Field(min_length=1, max_length=4)
+    motivo_descripcion: Optional[str] = Field(default=None, max_length=300)
+    items: Optional[List[NotaItemIn]] = Field(default=None, max_length=500)
+    monto: Optional[Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]] = Field(
+        default=None, description="Monto total (con IGV) para un ajuste sin ítems"
+    )
+
+
+class NotaLineaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    producto_id: Optional[int] = None
+    codigo: Optional[str] = None
+    descripcion: str
+    cantidad: int
+    valor_unitario: Money
+    valor_venta: Money
+    igv: Money
+    isc: Money
+    icbper: Money
+    gravado_igv: bool
+
+
+class NotaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    factura_id: int
+    tipo: str
+    serie: str
+    numero: str
+    fecha: Optional[FechaUtc] = None
+    moneda: str
+    motivo_codigo: str
+    motivo_descripcion: str
+    subtotal: Money
+    igv: Money
+    isc: Money
+    icbper: Money
+    total: Money
+    estado: str
+    lineas: List[NotaLineaOut] = []
+    numero_factura: Optional[str] = None
+    cliente_nombre: Optional[str] = None
+    creado_por: Optional[str] = None
+    sunat: Optional[SunatEstadoOut] = None
+
+    @computed_field
+    @property
+    def numero_completo(self) -> str:
+        return f"{self.serie}-{self.numero}"
+
+
+class MotivoNotaOut(BaseModel):
+    codigo: str
+    descripcion: str
 
 
 # ---------- Autenticación ----------

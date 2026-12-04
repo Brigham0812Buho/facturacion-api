@@ -88,6 +88,9 @@ class AlmacenNoConfigurado(AlmacenPort):
     def registrar_venta(self, referencia, lineas):
         raise AlmacenNoDisponibleError("ALMACEN_URL no está configurada")
 
+    def anular_venta(self, referencia):
+        raise AlmacenNoDisponibleError("ALMACEN_URL no está configurada")
+
 
 class AlmacenHttp(AlmacenPort):
     configurado = True
@@ -156,3 +159,6 @@ class AlmacenHttp(AlmacenPort):
             "referencia": referencia,
             "items": [{"ref": l.ref, "cantidad": l.cantidad} for l in lineas],
         })
+
+    def anular_venta(self, referencia):
+        self._pedir("POST", f"/ventas/{referencia}/anular")

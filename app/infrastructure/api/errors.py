@@ -24,9 +24,16 @@ from app.domain.exceptions import (
     DomainError,
     EmptyItemsError,
     InsufficientStockError,
+    MontoInvalidoError,
+    NotaInvalidaError,
+    NotaNotFoundError,
+    PagoNotFoundError,
+    PagoYaProcesadoError,
+    PasarelaError,
     ProductoDuplicadoError,
     ProductoInactivoError,
     ProductoNotFoundError,
+    TarjetaInvalidaError,
     TipoComprobanteInvalidoError,
 )
 
@@ -50,6 +57,13 @@ _STATUS_POR_ERROR: dict[type[DomainError], int] = {
     CertificadoInvalidoError: 422,
     SuscripcionRequeridaError: 402,
     CredencialesInvalidasError: 401,
+    PagoNotFoundError: 404,
+    NotaNotFoundError: 404,
+    PagoYaProcesadoError: 409,
+    MontoInvalidoError: 400,
+    TarjetaInvalidaError: 422,
+    NotaInvalidaError: 422,
+    PasarelaError: 502,
 }
 
 

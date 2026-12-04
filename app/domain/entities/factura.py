@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import List
+from typing import List, Optional
 
 from app.domain.entities.factura_item import FacturaItem
 
@@ -23,9 +23,7 @@ class Factura:
     total: Decimal
     items: List[FacturaItem] = field(default_factory=list)
     notas: str | None = None
+    cliente_nombre: Optional[str] = None
+    numero_completo: Optional[str] = None
 
-    @property
-    def numero_completo(self) -> str | None:
-        if self.serie and self.numero:
-            return f"{self.serie}-{self.numero}"
-        return None
+

@@ -83,6 +83,36 @@ class SuscripcionRequeridaError(DomainError):
     code = "SUBSCRIPTION_REQUIRED"
 
 
+# ---------- Pagos ----------
+class PagoNotFoundError(DomainError):
+    code = "PAYMENT_NOT_FOUND"
+
+
+class PagoYaProcesadoError(DomainError):
+    code = "PAYMENT_ALREADY_PROCESSED"
+
+
+class MontoInvalidoError(DomainError):
+    code = "INVALID_AMOUNT"
+
+
+class TarjetaInvalidaError(DomainError):
+    code = "INVALID_CARD"
+
+
+class PasarelaError(DomainError):
+    code = "PAYMENT_GATEWAY_ERROR"
+
+
+# ---------- Notas de crédito/débito ----------
+class NotaNotFoundError(DomainError):
+    code = "NOTE_NOT_FOUND"
+
+
+class NotaInvalidaError(DomainError):
+    code = "INVALID_NOTE"
+
+
 # ---------- Autenticación ----------
 class CredencialesInvalidasError(DomainError):
     code = "INVALID_CREDENTIALS"

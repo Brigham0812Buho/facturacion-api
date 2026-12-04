@@ -1,18 +1,23 @@
-import logging
-
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import config
+from app.observabilidad import (
+    configurar_logs,
+    CorrelationIdMiddleware,
+    router_salud,
+)
 from .infrastructure.api import clients, invoices, products
 from .infrastructure.api.auth import router as auth_router
 from .infrastructure.api.errors import register_exception_handlers
+from .infrastructure.api.notas import router as notas_router
+from .infrastructure.api.pagos import router as pagos_router
 from .infrastructure.api.reportes import router as reportes_router
 from .infrastructure.api.security import get_usuario_actual
 from .infrastructure.api.sunat import router as sunat_router
 from .infrastructure.sunat.settings import validar_env_al_arrancar
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+configurar_logs("facturacion-api")
 
 # NOTA: no se usa Base.metadata.create_all(bind=engine).
 # El esquema (dbo.Products, dbo.Customers, dbo.Invoices, ...) lo crean
@@ -38,6 +43,8 @@ app = FastAPI(
     version="0.5.0",
 )
 
+app.add_middleware(CorrelationIdMiddleware)
+
 if config.CORS_ORIGINS:
     # La autenticación va por header (Bearer / X-API-Key), no por cookies: no
     # hace falta allow_credentials. Solo se aceptan los orígenes configurados.
@@ -46,11 +53,12 @@ if config.CORS_ORIGINS:
         allow_origins=config.CORS_ORIGINS,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-API-Key"],
-        expose_headers=["X-Catalogo-Origen"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Correlation-ID"],
+        expose_headers=["X-Catalogo-Origen", "X-Correlation-ID"],
     )
 
 register_exception_handlers(app)
+app.include_router(router_salud)
 
 _auth = [Depends(get_usuario_actual)]
 app.include_router(auth_router, prefix="/auth", tags=["Autenticación"])
@@ -58,6 +66,8 @@ app.include_router(clients, prefix="/clientes", tags=["Clientes"], dependencies=
 app.include_router(products, prefix="/productos", tags=["Productos"], dependencies=_auth)
 app.include_router(invoices, prefix="/facturas", tags=["Facturas"], dependencies=_auth)
 app.include_router(sunat_router)  # cada ruta declara su propio permiso
+app.include_router(pagos_router)  # cobros Izipay / terminal de prueba
+app.include_router(notas_router)  # notas de crédito y débito
 app.include_router(reportes_router)
 
 

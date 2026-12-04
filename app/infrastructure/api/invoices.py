@@ -1,4 +1,5 @@
-from typing import Callable
+from datetime import datetime
+from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -9,13 +10,20 @@ from app.domain.ports.factura_port import FacturaRepository
 from app.domain.ports.sunat_port import ComprobanteSunatRepository, EnvioSunatPort, SuscripcionPort
 from app.domain.ports.almacen_port import AlmacenPort, VentaAlmacenRepository
 from app.domain.ports.producto_port import ProductoRepository
-from app.domain.services.factura_service import create_factura, get_factura
+from app.domain.services.factura_service import create_factura, get_factura, list_facturas
 from app.domain.services.venta_almacen_service import registrar_y_guardar, verificar_stock_en_almacen
 from app.infrastructure.db.database import get_db
+from app.infrastructure.eventos.outbox import registrar as registrar_evento
 from app.infrastructure.repositories.factura_repo import SQLAlchemyFacturaRepo
 from app.infrastructure.repositories.venta_almacen_repo import SQLAlchemyVentaAlmacenRepo
 from .products import get_almacen, get_producto_repo
-from .schemas import AlmacenVentaOut, FacturaCreate, FacturaOut
+from .schemas import (
+    AlmacenVentaOut,
+    FacturaCreate,
+    FacturaListItemOut,
+    FacturaListOut,
+    FacturaOut,
+)
 from .security import COMPROBANTES_EMITIR, COMPROBANTES_VER, requiere_permiso
 from .sunat import (
     enviar_sin_fallar,
@@ -54,6 +62,7 @@ def crear_factura(
     productos: ProductoRepository = Depends(get_producto_repo),
     almacen: AlmacenPort = Depends(get_almacen),
     ventas: VentaAlmacenRepository = Depends(get_venta_almacen_repo),
+    db: Session = Depends(get_db),
 ):
     """
     Si hay servicio de Almacén, primero verifica que alcance su stock (409
@@ -82,7 +91,26 @@ def crear_factura(
     )
     registrar_y_guardar(productos, almacen, ventas, factura)
     enviar_sin_fallar(factura.id, sunat_repo, gateway_factory, suscripcion)
-    return _out(factura, sunat_repo, ventas)
+    salida = _out(factura, sunat_repo, ventas)
+    registrar_evento(
+        db,
+        tipo="factura.emitida",
+        agregado_tipo="Invoice",
+        agregado_id=factura.id,
+        datos={
+            "numero": factura.numero_completo,
+            "tipo_comprobante": factura.tipo_comprobante,
+            "cliente_id": factura.cliente_id,
+            "moneda": factura.moneda,
+            "subtotal": str(factura.subtotal),
+            "igv": str(factura.igv),
+            "total": str(factura.total),
+            "sunat_estado": salida.sunat.estado if salida.sunat else "PENDIENTE",
+            "almacen_estado": salida.almacen.estado if salida.almacen else "NO_APLICA",
+        },
+    )
+    db.commit()
+    return salida
 
 
 @router.post("/{factura_id}/registrar-almacen", response_model=AlmacenVentaOut, dependencies=[Depends(requiere_permiso(COMPROBANTES_EMITIR))])
@@ -102,6 +130,47 @@ def registrar_en_almacen(
     if not factura:
         raise HTTPException(status_code=404, detail="Factura no encontrada")
     return AlmacenVentaOut.model_validate(registrar_y_guardar(productos, almacen, ventas, factura))
+
+
+@router.get("", response_model=FacturaListOut, dependencies=[Depends(requiere_permiso(COMPROBANTES_VER))])
+def listar_facturas(
+    skip: int = 0,
+    limit: int = 50,
+    cliente_id: Optional[int] = None,
+    tipo_comprobante: Optional[str] = None,
+    estado: Optional[str] = None,
+    fecha_desde: Optional[datetime] = None,
+    fecha_hasta: Optional[datetime] = None,
+    q: Optional[str] = None,
+    repo: FacturaRepository = Depends(get_factura_repo),
+):
+    """
+    Listado paginado de facturas. Requiere `facturacion.comprobantes:ver`.
+
+    Filtros opcionales: `cliente_id`, `tipo_comprobante` (FACTURA/BOLETA),
+    `estado`, `fecha_desde`, `fecha_hasta` (ISO 8601) y `q` (búsqueda por
+    número de comprobante o nombre del cliente).
+
+    Devuelve `{items, total, skip, limit}`. Cada ítem es una versión ligera
+    de la factura (sin los detalles de ítems, SUNAT ni almacén).
+    """
+    items, total = list_facturas(
+        repo,
+        skip=skip,
+        limit=limit,
+        cliente_id=cliente_id,
+        tipo_comprobante=tipo_comprobante,
+        estado=estado,
+        fecha_desde=fecha_desde,
+        fecha_hasta=fecha_hasta,
+        q=q,
+    )
+    return FacturaListOut(
+        items=[FacturaListItemOut.model_validate(f) for f in items],
+        total=total,
+        skip=skip,
+        limit=limit,
+    )
 
 
 @router.get("/{factura_id}", response_model=FacturaOut, dependencies=[Depends(requiere_permiso(COMPROBANTES_VER))])

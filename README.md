@@ -82,7 +82,7 @@ se traduce así:
 
 | Permiso | Endpoints |
 |---|---|
-| `facturacion.comprobantes:ver` | `GET /facturas/{id}`, `/facturas/{id}/sunat`, `.../sunat/xml`, `.../sunat/cdr` |
+| `facturacion.comprobantes:ver` | `GET /facturas` (listado), `/facturas/{id}`, `/facturas/{id}/sunat`, `.../sunat/xml`, `.../sunat/cdr` |
 | `facturacion.comprobantes:emitir` | `POST /facturas`, `.../registrar-almacen`, `.../enviar-sunat`; también ver `GET /sunat/configuracion` |
 | `facturacion.clientes:ver` / `:editar` | `GET /clientes*` / `POST /clientes` |
 | `facturacion.productos:ver` / `:editar` | `GET /productos*` / `POST /productos`, `.../ajustar-stock` |
@@ -98,6 +98,8 @@ Pruebas de autenticación y permisos: `.venv\Scripts\python -m pytest -q` (SQLit
 - `POST /clientes`, `GET /clientes`, `GET /clientes/{id}`
 - `POST /productos`, `GET /productos`, `GET /productos/{id}`,
   `POST /productos/{id}/ajustar-stock`
+- `GET /facturas` (listado paginado con filtros: `skip`, `limit`,
+  `cliente_id`, `tipo_comprobante`, `estado`, `fecha_desde`, `fecha_hasta`, `q`)
 - `POST /facturas` (llama a `sp_CrearFactura` y envía a SUNAT), `GET /facturas/{id}`
 - `GET /sunat/configuracion`; `PUT /sunat/configuracion`,
   `PUT`/`DELETE /sunat/configuracion/certificado` (solo ADMIN)
@@ -203,9 +205,13 @@ ALMACEN_API_KEY=<la misma ALMACEN_API_KEY del .env de almacen-api>
    responde, decide el stock local.
 2. **Después de emitir** registra la venta con `POST {ALMACEN_URL}/ventas`,
    usando como referencia el número del comprobante (Almacén no descuenta dos
-   veces la misma referencia). La respuesta trae `almacen.estado`:
-   `REGISTRADA`, `PENDIENTE` (Almacén no respondió), `RECHAZADA` o `NO_APLICA`
-   (sin Almacén o sin productos enlazados).
+   veces la misma referencia). Justo antes de descontar en Almacén hace una
+   **doble verificación** de stock: si el stock se agotó entre la verificación
+   previa y el registro, revierte el stock local (sp_CrearFactura ya lo
+   descontó) y responde 409 `INSUFFICIENT_STOCK`. La respuesta trae
+   `almacen.estado`: `REGISTRADA`, `PENDIENTE` (Almacén no respondió),
+   `RECHAZADA` (Almacén rechazó; stock local revertido) o `NO_APLICA` (sin
+   Almacén o sin productos enlazados).
 3. El estado se guarda en `dbo.InvoiceAlmacen` (con `intentos` y
    `ultimo_intento`), así que `GET /facturas/{id}` también lo devuelve, desde
    cualquier dispositivo; es `null` en facturas emitidas antes de este cambio.

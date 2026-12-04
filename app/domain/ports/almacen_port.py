@@ -44,6 +44,15 @@ class AlmacenPort(ABC):
         """
         ...
 
+    @abstractmethod
+    def anular_venta(self, referencia: str) -> None:
+        """
+        Reingresa el stock de una venta previamente registrada. Idempotente por
+        `referencia`. Se usa para compensar si la factura local falla después
+        de reservar en Almacén. Lanza AlmacenNoDisponibleError o AlmacenRechazoError.
+        """
+        ...
+
 
 class VentaAlmacenRepository(ABC):
     @abstractmethod

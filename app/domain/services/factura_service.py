@@ -1,4 +1,5 @@
-from typing import Iterable, List, Optional
+from datetime import datetime
+from typing import Iterable, List, Optional, Tuple
 
 from app.domain.entities.factura import Factura
 from app.domain.entities.factura_item import LineaFactura
@@ -49,3 +50,27 @@ def create_factura(
 
 def get_factura(repo: FacturaRepository, factura_id: int) -> Optional[Factura]:
     return repo.get(factura_id)
+
+
+def list_facturas(
+    repo: FacturaRepository,
+    *,
+    skip: int = 0,
+    limit: int = 50,
+    cliente_id: Optional[int] = None,
+    tipo_comprobante: Optional[str] = None,
+    estado: Optional[str] = None,
+    fecha_desde: Optional[datetime] = None,
+    fecha_hasta: Optional[datetime] = None,
+    q: Optional[str] = None,
+) -> Tuple[List[Factura], int]:
+    return repo.list(
+        skip=skip,
+        limit=limit,
+        cliente_id=cliente_id,
+        tipo_comprobante=tipo_comprobante,
+        estado=estado,
+        fecha_desde=fecha_desde,
+        fecha_hasta=fecha_hasta,
+        q=q,
+    )

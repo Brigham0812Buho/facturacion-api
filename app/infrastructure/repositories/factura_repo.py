@@ -17,9 +17,11 @@ la del SP queda anidada, y un ROLLBACK interno (stock insuficiente, etc.)
 deja @@TRANCOUNT desbalanceado (error 266) en lugar de devolver el código.
 """
 import logging
-from typing import List, Optional
+from datetime import datetime
+from typing import List, Optional, Tuple
 
-from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload
 
 from app.domain.entities.factura import Factura
 from app.domain.entities.factura_item import FacturaItem, LineaFactura
@@ -35,6 +37,7 @@ from app.domain.exceptions import (
     TipoComprobanteInvalidoError,
 )
 from app.domain.ports.factura_port import FacturaRepository
+from ..db.models import Cliente as ORMCliente
 from ..db.models import Factura as ORMFactura
 
 logger = logging.getLogger(__name__)
@@ -126,6 +129,50 @@ class SQLAlchemyFacturaRepo(FacturaRepository):
         o = self.db.query(ORMFactura).filter(ORMFactura.id == factura_id).first()
         return self._to_entity(o) if o else None
 
+    def list(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 50,
+        cliente_id: Optional[int] = None,
+        tipo_comprobante: Optional[str] = None,
+        estado: Optional[str] = None,
+        fecha_desde: Optional[datetime] = None,
+        fecha_hasta: Optional[datetime] = None,
+        q: Optional[str] = None,
+    ) -> Tuple[List[Factura], int]:
+        query = self.db.query(ORMFactura).outerjoin(ORMCliente, ORMFactura.cliente_id == ORMCliente.id)
+
+        if cliente_id is not None:
+            query = query.filter(ORMFactura.cliente_id == cliente_id)
+        if tipo_comprobante is not None:
+            query = query.filter(ORMFactura.tipo_comprobante == tipo_comprobante)
+        if estado is not None:
+            query = query.filter(ORMFactura.estado == estado)
+        if fecha_desde is not None:
+            query = query.filter(ORMFactura.fecha >= fecha_desde)
+        if fecha_hasta is not None:
+            query = query.filter(ORMFactura.fecha <= fecha_hasta)
+        if q:
+            like = f"%{q}%"
+            query = query.filter(
+                or_(
+                    ORMFactura.numero_completo.ilike(like),
+                    ORMFactura.serie.ilike(like),
+                    ORMCliente.nombre.ilike(like),
+                )
+            )
+
+        total = query.count()
+        rows = (
+            query.options(joinedload(ORMFactura.cliente))
+            .order_by(ORMFactura.fecha.desc(), ORMFactura.id.desc())
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
+        return [self._to_entity(o) for o in rows], total
+
     @staticmethod
     def _to_entity(o: ORMFactura) -> Factura:
         # dbo.Invoices solo guarda el número completo (p.ej. "F001-00000008")
@@ -148,6 +195,11 @@ class SQLAlchemyFacturaRepo(FacturaRepository):
             )
             for i in o.items
         ]
+        cliente_nombre = None
+        cliente = getattr(o, "cliente", None)
+        if cliente is not None:
+            cliente_nombre = cliente.nombre
+
         return Factura(
             id=o.id,
             cliente_id=o.cliente_id,
@@ -156,6 +208,7 @@ class SQLAlchemyFacturaRepo(FacturaRepository):
             tipo_comprobante=o.tipo_comprobante,
             serie=o.serie,
             numero=numero,
+            numero_completo=numero_completo,
             estado=o.estado,
             subtotal=o.subtotal,
             igv=o.igv,
@@ -164,4 +217,5 @@ class SQLAlchemyFacturaRepo(FacturaRepository):
             total=o.total,
             items=items,
             notas=None,
+            cliente_nombre=cliente_nombre,
         )
