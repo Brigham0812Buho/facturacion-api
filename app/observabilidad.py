@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Callable, Dict, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from sqlalchemy import text
 
@@ -148,7 +148,7 @@ router_salud = APIRouter(tags=["Salud"])
 
 
 @router_salud.get("/health")
-async def salud():
+def salud(response: Response):
     """
     Health check profundo sin autenticación.
 
@@ -180,20 +180,17 @@ async def salud():
 
     # Disco
     try:
-        total, usado, libre = shutil.disk_usage(".")
-        libre_mb = round(libre / (1024 * 1024), 1)
+        libre = shutil.disk_usage(".").free
         disco_ok = libre > 100 * 1024 * 1024  # > 100 MB libre
-        componentes["disco"] = {
-            "ok": disco_ok,
-            "libre_mb": libre_mb,
-            "total_mb": round(total / (1024 * 1024), 1),
-        }
+        componentes["disco"] = {"ok": disco_ok}  # sin tamaños: el endpoint es público
         if not disco_ok:
             ok = False
     except Exception as exc:  # noqa: BLE001
         componentes["disco"] = {"ok": False, "error": type(exc).__name__}
         ok = False
 
+    if not ok:
+        response.status_code = 503  # monitores/balanceadores ven la caída sin leer el JSON
     return {
         "servicio": "facturacion-api",
         "estado": "ok" if ok else "degradado",
