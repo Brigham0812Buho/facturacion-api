@@ -9,6 +9,8 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+
+from app.infrastructure.db.migraciones import crear_indice, crear_tabla
 from sqlalchemy.dialects import mssql
 
 # revision identifiers, used by Alembic.
@@ -19,7 +21,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_table(
+    crear_tabla(
         "audit_log",
         sa.Column("Id", sa.Integer(), nullable=False),
         sa.Column("Tabla", sa.String(length=50), nullable=False),
@@ -31,8 +33,8 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("Id"),
         schema="dbo",
     )
-    op.create_index("ix_audit_log_tabla", "audit_log", ["Tabla"], unique=False, schema="dbo")
-    op.create_index("ix_audit_log_fecha", "audit_log", ["Fecha"], unique=False, schema="dbo")
+    crear_indice("ix_audit_log_tabla", "audit_log", ["Tabla"], unique=False, schema="dbo")
+    crear_indice("ix_audit_log_fecha", "audit_log", ["Fecha"], unique=False, schema="dbo")
 
 
 def downgrade() -> None:

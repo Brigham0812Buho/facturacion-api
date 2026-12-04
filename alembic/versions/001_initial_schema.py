@@ -9,6 +9,8 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+
+from app.infrastructure.db.migraciones import crear_indice, crear_tabla
 from sqlalchemy.dialects import mssql
 
 # revision identifiers, used by Alembic.
@@ -20,7 +22,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # ### comandos generados por Alembic - ajustar según sea necesario ###
-    op.create_table(
+    crear_tabla(
         "Customers",
         sa.Column("Id", sa.Integer(), nullable=False),
         sa.Column("DocumentType", sa.String(length=10), nullable=False, server_default="DNI"),
@@ -34,7 +36,7 @@ def upgrade() -> None:
         schema="dbo",
     )
 
-    op.create_table(
+    crear_tabla(
         "Products",
         sa.Column("Id", sa.Integer(), nullable=False),
         sa.Column("Sku", sa.String(length=50), nullable=False),
@@ -51,9 +53,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("Sku", name="uq_products_sku"),
         schema="dbo",
     )
-    op.create_index("ix_products_sku", "Products", ["Sku"], unique=False, schema="dbo")
+    crear_indice("ix_products_sku", "Products", ["Sku"], unique=False, schema="dbo")
 
-    op.create_table(
+    crear_tabla(
         "Invoices",
         sa.Column("Id", sa.Integer(), nullable=False),
         sa.Column("CustomerId", sa.Integer(), nullable=False),
@@ -73,10 +75,10 @@ def upgrade() -> None:
         sa.UniqueConstraint("InvoiceNumber", name="uq_invoices_number"),
         schema="dbo",
     )
-    op.create_index("ix_invoices_customer", "Invoices", ["CustomerId"], unique=False, schema="dbo")
-    op.create_index("ix_invoices_id", "Invoices", ["Id"], unique=False, schema="dbo")
+    crear_indice("ix_invoices_customer", "Invoices", ["CustomerId"], unique=False, schema="dbo")
+    crear_indice("ix_invoices_id", "Invoices", ["Id"], unique=False, schema="dbo")
 
-    op.create_table(
+    crear_tabla(
         "InvoiceItems",
         sa.Column("Id", sa.Integer(), nullable=False),
         sa.Column("InvoiceId", sa.Integer(), nullable=False),
@@ -92,11 +94,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("Id"),
         schema="dbo",
     )
-    op.create_index("ix_invoiceitems_invoice", "InvoiceItems", ["InvoiceId"], unique=False, schema="dbo")
-    op.create_index("ix_invoiceitems_product", "InvoiceItems", ["ProductId"], unique=False, schema="dbo")
-    op.create_index("ix_invoiceitems_id", "InvoiceItems", ["Id"], unique=False, schema="dbo")
+    crear_indice("ix_invoiceitems_invoice", "InvoiceItems", ["InvoiceId"], unique=False, schema="dbo")
+    crear_indice("ix_invoiceitems_product", "InvoiceItems", ["ProductId"], unique=False, schema="dbo")
+    crear_indice("ix_invoiceitems_id", "InvoiceItems", ["Id"], unique=False, schema="dbo")
 
-    op.create_table(
+    crear_tabla(
         "StockMovementLog",
         sa.Column("Id", sa.Integer(), nullable=False),
         sa.Column("ProductId", sa.Integer(), nullable=False),
@@ -109,11 +111,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("Id"),
         schema="dbo",
     )
-    op.create_index("ix_stockmovement_product", "StockMovementLog", ["ProductId"], unique=False, schema="dbo")
-    op.create_index("ix_stockmovement_invoice", "StockMovementLog", ["InvoiceId"], unique=False, schema="dbo")
-    op.create_index("ix_stockmovement_id", "StockMovementLog", ["Id"], unique=False, schema="dbo")
+    crear_indice("ix_stockmovement_product", "StockMovementLog", ["ProductId"], unique=False, schema="dbo")
+    crear_indice("ix_stockmovement_invoice", "StockMovementLog", ["InvoiceId"], unique=False, schema="dbo")
+    crear_indice("ix_stockmovement_id", "StockMovementLog", ["Id"], unique=False, schema="dbo")
 
-    op.create_table(
+    crear_tabla(
         "Users",
         sa.Column("Id", sa.Integer(), nullable=False),
         sa.Column("Username", sa.String(length=50), nullable=False),
@@ -126,7 +128,7 @@ def upgrade() -> None:
         schema="dbo",
     )
 
-    op.create_table(
+    crear_tabla(
         "SunatConfig",
         sa.Column("Id", sa.Integer(), nullable=False, autoincrement=False),
         sa.Column("Mode", sa.String(length=20), nullable=False, server_default="simulacion"),
@@ -146,7 +148,7 @@ def upgrade() -> None:
         schema="dbo",
     )
 
-    op.create_table(
+    crear_tabla(
         "InvoiceSunat",
         sa.Column("InvoiceId", sa.Integer(), nullable=False, autoincrement=False),
         sa.Column("Environment", sa.String(length=20), nullable=True),
@@ -165,7 +167,7 @@ def upgrade() -> None:
         schema="dbo",
     )
 
-    op.create_table(
+    crear_tabla(
         "InvoiceAlmacen",
         sa.Column("InvoiceId", sa.Integer(), nullable=False, autoincrement=False),
         sa.Column("Status", sa.String(length=20), nullable=False),

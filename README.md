@@ -34,6 +34,17 @@ tablas): basta con ejecutar de nuevo `03_sp_CrearFactura.sql`, luego
 `05_invoice_series.sql`, `06_usuarios_y_sunat.sql` y `07_invoice_almacen.sql`.
 Todos se pueden re-ejecutar sin problema.
 
+Después, las tablas de pagos, notas y outbox se crean con Alembic:
+
+```
+alembic upgrade head
+```
+
+Las migraciones son idempotentes: si una tabla o índice ya existe (porque lo
+creó un script `db/*.sql` o, en el caso de `dbo.OutboxEvents`, el gateway),
+lo saltan. Bajar `004_outbox_eventos` no borra `dbo.OutboxEvents`, porque esa
+tabla la comparte el gateway. `alembic revision --autogenerate` ignora las
+tablas de los otros servicios que viven en la misma base.
 
 
 ## 2. API (Python)

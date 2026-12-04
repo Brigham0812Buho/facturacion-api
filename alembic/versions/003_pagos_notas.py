@@ -9,6 +9,8 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
+from app.infrastructure.db.migraciones import crear_indice, crear_tabla
+
 revision: str = "003_pagos_notas"
 down_revision: Union[str, None] = "002_add_audit_log"
 branch_labels: Union[str, Sequence[str], None] = None
@@ -16,7 +18,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_table(
+    crear_tabla(
         "Pagos",
         sa.Column("Id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("InvoiceId", sa.Integer(), nullable=False),
@@ -41,11 +43,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("Id"),
         schema="dbo",
     )
-    op.create_index("IX_Pagos_InvoiceId", "Pagos", ["InvoiceId"], schema="dbo")
-    op.create_index("IX_Pagos_Reference", "Pagos", ["Reference"], schema="dbo")
-    op.create_index("IX_Pagos_ExternalId", "Pagos", ["ExternalId"], schema="dbo")
+    crear_indice("IX_Pagos_InvoiceId", "Pagos", ["InvoiceId"], schema="dbo")
+    crear_indice("IX_Pagos_Reference", "Pagos", ["Reference"], schema="dbo")
+    crear_indice("IX_Pagos_ExternalId", "Pagos", ["ExternalId"], schema="dbo")
 
-    op.create_table(
+    crear_tabla(
         "CreditDebitNotes",
         sa.Column("Id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("InvoiceId", sa.Integer(), nullable=False),
@@ -68,9 +70,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("Type", "Series", "Number", name="UQ_CreditDebitNotes_Numero"),
         schema="dbo",
     )
-    op.create_index("IX_CreditDebitNotes_InvoiceId", "CreditDebitNotes", ["InvoiceId"], schema="dbo")
+    crear_indice("IX_CreditDebitNotes_InvoiceId", "CreditDebitNotes", ["InvoiceId"], schema="dbo")
 
-    op.create_table(
+    crear_tabla(
         "CreditDebitNoteItems",
         sa.Column("Id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("NoteId", sa.Integer(), nullable=False),
@@ -92,9 +94,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("Id"),
         schema="dbo",
     )
-    op.create_index("IX_CreditDebitNoteItems_NoteId", "CreditDebitNoteItems", ["NoteId"], schema="dbo")
+    crear_indice("IX_CreditDebitNoteItems_NoteId", "CreditDebitNoteItems", ["NoteId"], schema="dbo")
 
-    op.create_table(
+    crear_tabla(
         "CreditDebitNoteSunat",
         sa.Column("NoteId", sa.Integer(), autoincrement=False, nullable=False),
         sa.Column("Environment", sa.String(length=20), nullable=True),

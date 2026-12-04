@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config import DATABASE_URL  # noqa: E402
 from app.infrastructure.db.models import Base  # noqa: E402
+from app.infrastructure.db.migraciones import incluir_en_autogenerate  # noqa: E402
 
 # Interpretar el archivo de configuración de Alembic para logging
 config = context.config
@@ -45,6 +46,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
+        include_object=incluir_en_autogenerate,
     )
 
     with context.begin_transaction():
@@ -61,6 +63,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            include_object=incluir_en_autogenerate,
         )
 
         with context.begin_transaction():

@@ -9,6 +9,8 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
+from app.infrastructure.db.migraciones import crear_indice, crear_tabla
+
 revision: str = "004_outbox_eventos"
 down_revision: Union[str, None] = "003_pagos_notas"
 branch_labels: Union[str, Sequence[str], None] = None
@@ -16,7 +18,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_table(
+    crear_tabla(
         "OutboxEvents",
         sa.Column("Id", sa.String(length=36), nullable=False),
         sa.Column("OccurredAt", sa.DateTime(), nullable=False),
@@ -32,11 +34,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("Id"),
         schema="dbo",
     )
-    op.create_index("IX_Outbox_Pendientes", "OutboxEvents", ["PublishedAt", "OccurredAt"], schema="dbo")
-    op.create_index("IX_Outbox_Agregado", "OutboxEvents", ["AggregateType", "AggregateId"], schema="dbo")
+    crear_indice("IX_Outbox_Pendientes", "OutboxEvents", ["PublishedAt", "OccurredAt"], schema="dbo")
+    crear_indice("IX_Outbox_Agregado", "OutboxEvents", ["AggregateType", "AggregateId"], schema="dbo")
 
 
 def downgrade() -> None:
-    op.drop_index("IX_Outbox_Agregado", table_name="OutboxEvents", schema="dbo")
-    op.drop_index("IX_Outbox_Pendientes", table_name="OutboxEvents", schema="dbo")
-    op.drop_table("OutboxEvents", schema="dbo")
+    # dbo.OutboxEvents es compartida: la usa y la crea también erp-gateway (gw_001_outbox,
+    # db/03_eventos.sql). Bajar esta revisión no la borra para no perder eventos de otros.
+    pass
