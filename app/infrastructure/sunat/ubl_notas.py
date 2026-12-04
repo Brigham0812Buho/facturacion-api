@@ -48,8 +48,9 @@ def construir_xml_nota(emisor: Emisor, n: NotaElectronica) -> etree._Element:
     b.cbc(root, "ID", numero_doc)
     b.cbc(root, "IssueDate", fecha.strftime("%Y-%m-%d"))
     b.cbc(root, "IssueTime", fecha.strftime("%H:%M:%S"))
-    b.cbc(root, "DocumentCurrencyCode", n.moneda)
+    # El esquema UBL 2.1 exige Note antes de DocumentCurrencyCode (si no, SUNAT rechaza el XML).
     b.cbc(root, "Note", monto_en_letras(n.total, n.moneda), languageLocaleID="1000")
+    b.cbc(root, "DocumentCurrencyCode", n.moneda)
 
     # Motivo y documento que modifica
     discrepancia = b.cac(root, "DiscrepancyResponse")
@@ -106,7 +107,9 @@ def construir_xml_nota(emisor: Emisor, n: NotaElectronica) -> etree._Element:
     if n.icbper > 0:
         b.subtotal(total_impuestos, base=None, impuesto=n.icbper, codigo="7152", nombre="ICBPER", tipo="OTH")
 
-    monetario = b.cac(root, "LegalMonetaryTotal")
+    # CreditNote usa LegalMonetaryTotal; DebitNote, RequestedMonetaryTotal (esquema DebitNote-2).
+    total_tag = "LegalMonetaryTotal" if n.tipo == TIPO_CREDITO else "RequestedMonetaryTotal"
+    monetario = b.cac(root, total_tag)
     b.monto(monetario, "LineExtensionAmount", n.subtotal)
     b.monto(monetario, "TaxInclusiveAmount", n.total)
     b.monto(monetario, "PayableAmount", n.total)
