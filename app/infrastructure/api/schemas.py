@@ -302,6 +302,12 @@ class NotaLineaOut(BaseModel):
     gravado_igv: bool
 
 
+class DevolucionAlmacenOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    estado: str = Field(description="REGISTRADA | PENDIENTE | RECHAZADA | NO_APLICA")
+    mensaje: Optional[str] = None
+
+
 class NotaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -324,6 +330,8 @@ class NotaOut(BaseModel):
     cliente_nombre: Optional[str] = None
     creado_por: Optional[str] = None
     sunat: Optional[SunatEstadoOut] = None
+    almacen: Optional[DevolucionAlmacenOut] = Field(
+        default=None, description="Solo al emitir: devolución del stock en Almacén")
 
     @computed_field
     @property

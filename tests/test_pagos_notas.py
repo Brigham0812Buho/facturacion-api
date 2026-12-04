@@ -130,10 +130,11 @@ def test_nota_credito_total(client, db):
     assert cuenta["notas_credito"] == 118.0
     assert cuenta["saldo"] == 0.0
 
-    # No se puede acreditar dos veces la misma factura.
+    # La anulación deja la factura ANULADA: no admite otra nota.
     r = client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "01"}, headers=EMITIR)
-    assert r.status_code == 400
-    assert r.json()["detail"]["code"] == "INVALID_AMOUNT"
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "INVALID_NOTE"
+    assert "anulada" in r.json()["detail"]["message"]
 
 
 def test_nota_credito_parcial_y_debito(client, db):
@@ -195,7 +196,7 @@ def test_eventos_outbox_de_pago_y_nota(client, db):
     }, headers=EMITIR)
     assert r.json()["estado"] == "APROBADO"
 
-    r = client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "07", "monto": 10},
+    r = client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "09", "monto": 10},
                     headers=EMITIR)
     assert r.status_code == 201
 
@@ -379,3 +380,91 @@ def test_abono_parcial_que_aun_cabe_se_cobra(client, db):
     assert client.post(f"/pagos/{primero['id']}/efectivo", headers=EMITIR).status_code == 200
     assert client.post(f"/pagos/{segundo['id']}/efectivo", headers=EMITIR).status_code == 200
     assert client.get("/facturas/1/estado-cuenta", headers=EMITIR).json()["saldo"] == 0.0
+
+# ---------- Notas de crédito: stock, acumulado y anulación ----------
+def _stock(db, producto_id: int) -> int:
+    db.expire_all()
+    return db.get(Producto, producto_id).stock
+
+
+def test_anulacion_devuelve_el_stock_local_y_anula_la_factura(client, db):
+    _seed(db)
+    antes = _stock(db, 1)
+
+    r = client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "01"}, headers=EMITIR)
+
+    assert r.status_code == 201, r.text
+    assert r.json()["almacen"]["estado"] == "NO_APLICA"  # sin servicio de Almacén en las pruebas
+    assert _stock(db, 1) == antes + 2
+    db.expire_all()
+    assert db.get(Factura, 1).estado == "ANULADA"
+
+
+def test_un_item_no_se_acredita_dos_veces(client, db):
+    _seed(db)
+    nota = {"tipo": "CREDITO", "motivo_codigo": "07", "items": [{"producto_id": 1, "cantidad": 2}]}
+    assert client.post("/facturas/1/notas", json=nota, headers=EMITIR).status_code == 201
+
+    nota["items"] = [{"producto_id": 1, "cantidad": 1}]
+    r = client.post("/facturas/1/notas", json=nota, headers=EMITIR)
+
+    assert r.status_code == 422
+    assert "ya se acreditaron 2" in r.json()["detail"]["message"]
+    assert _stock(db, 1) == 12  # 10 + 2 de la primera nota, nada de la segunda
+
+
+def test_devoluciones_unitarias_suman_exacto_sin_centimo_de_mas(client, db):
+    """6 unidades por 100.00 + 18.00: cada sexto redondea a 16.67, seis darían 100.02 y la
+    última quedaba bloqueada por superar el total. La última toma el resto exacto."""
+    _seed(db)
+    db.add(Factura(id=3, cliente_id=1, numero_completo="F001-00000003", tipo_comprobante="FACTURA",
+                   estado="ISSUED", moneda="PEN", subtotal=Decimal("100.00"), igv=Decimal("18.00"),
+                   total=Decimal("118.00"), fecha=datetime(2026, 12, 2, 12, tzinfo=timezone.utc)))
+    db.add(FacturaItem(id=3, factura_id=3, producto_id=2, cantidad=6, precio_unitario=Decimal("16.6667"),
+                       importe=Decimal("100.00"), igv=Decimal("18.00")))
+    db.commit()
+
+    totales = []
+    for _ in range(6):
+        r = client.post("/facturas/3/notas", json={
+            "tipo": "CREDITO", "motivo_codigo": "07", "items": [{"producto_id": 2, "cantidad": 1}],
+        }, headers=EMITIR)
+        assert r.status_code == 201, r.text
+        totales.append(Decimal(str(r.json()["total"])))
+
+    assert sum(totales) == Decimal("118.00")
+    assert client.get("/facturas/3/estado-cuenta", headers=EMITIR).json()["saldo"] == 0.0
+
+
+@pytest.mark.parametrize("extra", [{"items": [{"producto_id": 1, "cantidad": 1}]}, {"monto": 10}])
+def test_anulacion_con_items_o_monto_se_rechaza(client, db, extra):
+    _seed(db)
+    r = client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "01", **extra},
+                    headers=EMITIR)
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "INVALID_NOTE"
+
+
+def test_devolucion_por_item_sin_items_se_rechaza(client, db):
+    _seed(db)
+    r = client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "07"}, headers=EMITIR)
+    assert r.status_code == 422
+
+
+def test_factura_anulada_no_admite_nota_de_debito(client, db):
+    _seed(db)
+    client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "06"}, headers=EMITIR)
+    r = client.post("/facturas/1/notas", json={"tipo": "DEBITO", "motivo_codigo": "01", "monto": 5},
+                    headers=EMITIR)
+    assert r.status_code == 422
+    assert "anulada" in r.json()["detail"]["message"]
+
+
+def test_nota_por_monto_no_mueve_stock(client, db):
+    _seed(db)
+    antes = _stock(db, 1)
+    r = client.post("/facturas/1/notas", json={"tipo": "CREDITO", "motivo_codigo": "09", "monto": 10},
+                    headers=EMITIR)
+    assert r.status_code == 201
+    assert r.json()["almacen"]["estado"] == "NO_APLICA"
+    assert _stock(db, 1) == antes

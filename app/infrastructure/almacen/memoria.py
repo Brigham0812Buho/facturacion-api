@@ -46,6 +46,7 @@ class AlmacenMemoria(AlmacenPort):
         self._lock = threading.Lock()
         self._stock = {codigo: stock for codigo, _, _, stock in CATALOGO_DEMO}
         self._ventas: dict[str, list[tuple[str, int]]] = {}
+        self._devoluciones: dict[tuple[str, str], list[tuple[str, int]]] = {}
 
     def listar_productos(self):
         with self._lock:
@@ -83,10 +84,43 @@ class AlmacenMemoria(AlmacenPort):
             self._ventas[referencia] = [(l.ref, l.cantidad) for l in lineas]
 
     def anular_venta(self, referencia: str) -> None:
-        """Reingresa el stock de una venta (idempotente). Aún no lo usa Facturación."""
+        """Reingresa lo que queda de una venta (lo vendido menos lo ya devuelto). Idempotente."""
         with self._lock:
+            devuelto = self._devuelto(referencia)
             for ref, cantidad in self._ventas.pop(referencia, []):
-                self._stock[ref] += cantidad
+                self._stock[ref] += cantidad - devuelto.get(ref, 0)
+            self._devoluciones = {k: v for k, v in self._devoluciones.items() if k[0] != referencia}
+
+    def devolver_venta(self, referencia: str, nota: str, lineas) -> None:
+        """Devolución parcial por nota de crédito, con las mismas reglas que almacen-api."""
+        with self._lock:
+            clave = (referencia, nota)
+            if clave in self._devoluciones:  # idempotente por nota
+                return
+            if referencia not in self._ventas:
+                raise AlmacenRechazoError("NOT_FOUND", f"No hay una venta {referencia} en el almacén simulado")
+            vendido: dict[str, int] = {}
+            for ref, cantidad in self._ventas[referencia]:
+                vendido[ref] = vendido.get(ref, 0) + cantidad
+            devuelto = self._devuelto(referencia)
+            for l in lineas:
+                if devuelto.get(l.ref, 0) + l.cantidad > vendido.get(l.ref, 0):
+                    raise AlmacenRechazoError(
+                        "INVALID_DATA",
+                        f"No se pueden devolver {l.cantidad} de {l.ref}: se vendieron "
+                        f"{vendido.get(l.ref, 0)} y ya se devolvieron {devuelto.get(l.ref, 0)}",
+                    )
+            for l in lineas:
+                self._stock[l.ref] += l.cantidad
+            self._devoluciones[clave] = [(l.ref, l.cantidad) for l in lineas]
+
+    def _devuelto(self, referencia: str) -> dict[str, int]:
+        total: dict[str, int] = {}
+        for (venta, _), lineas in self._devoluciones.items():
+            if venta == referencia:
+                for ref, cantidad in lineas:
+                    total[ref] = total.get(ref, 0) + cantidad
+        return total
 
 
 _INSTANCIA: AlmacenMemoria | None = None

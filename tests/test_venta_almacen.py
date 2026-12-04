@@ -97,6 +97,7 @@ class AlmacenMock(AlmacenPort):
         self._stock = dict(stock)
         self._fallar_con = fallar_con
         self.registradas: list[str] = []
+        self.devoluciones: list = []
         self.verificaciones: int = 0
 
     def listar_productos(self):  # pragma: no cover
@@ -116,6 +117,8 @@ class AlmacenMock(AlmacenPort):
     def registrar_venta(self, referencia: str, lineas):
         if self._fallar_con:
             raise self._fallar_con
+        if referencia in self.registradas:  # idempotente por referencia, como almacen-api
+            return
         for l in lineas:
             if self._stock.get(l.ref, 0) < l.cantidad:
                 raise AlmacenRechazoError(
@@ -128,6 +131,13 @@ class AlmacenMock(AlmacenPort):
 
     def anular_venta(self, referencia: str):  # pragma: no cover
         raise NotImplementedError
+
+    def devolver_venta(self, referencia: str, nota: str, lineas):
+        if self._fallar_con:
+            raise self._fallar_con
+        for l in lineas:
+            self._stock[l.ref] = self._stock.get(l.ref, 0) + l.cantidad
+        self.devoluciones.append((referencia, nota, [(l.ref, l.cantidad) for l in lineas]))
 
 
 def _producto(pid: int, ref: str, nombre: str) -> Producto:
@@ -176,8 +186,8 @@ def test_verificar_stock_no_alcanza_lanza_409():
 def test_registrar_venta_doble_verificacion_revierte_stock_local():
     """
     Stock alcanza al verificar (antes de crear factura) pero no al registrar
-    (doble verificación después). Debe revertir stock local y lanzar
-    InsufficientStockError.
+    (doble verificación después). Revierte el stock local y deja RECHAZADA, sin
+    lanzar: la factura ya existe y está numerada.
     """
     repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
     # Almacén con stock 0: la doble verificación en registrar_venta_en_almacen
@@ -186,16 +196,15 @@ def test_registrar_venta_doble_verificacion_revierte_stock_local():
     ventas = VentaAlmacenRepoMock()
     factura = _factura([(1, 5)])
 
-    with pytest.raises(InsufficientStockError):
-        registrar_y_guardar(repo, almacen, ventas, factura)
+    reg = registrar_y_guardar(repo, almacen, ventas, factura)
 
-    # Se intentó revertir el stock local (ajuste positivo)
+    # Se revirtió el stock local (ajuste positivo)
     assert (1, 5, "REVERSION_ALMACEN_STOCK") in repo.ajustes
     # No se registró en Almacén
     assert almacen.registradas == []
     # Se guardó RECHAZADA para trazabilidad
-    reg = ventas.obtener(1)
     assert reg.estado == EstadoVentaAlmacen.RECHAZADA
+    assert ventas.obtener(1).estado == EstadoVentaAlmacen.RECHAZADA
 
 
 def test_registrar_venta_exito_descuenta_en_ambos():
@@ -253,3 +262,145 @@ def test_almacen_no_disponible_devuelve_pendiente():
     resultado = registrar_venta_en_almacen(repo, almacen, factura)
     assert resultado.estado == EstadoVentaAlmacen.PENDIENTE
     assert "reintenta" in (resultado.mensaje or "")
+
+
+# ---------- Reintento idempotente ----------
+def test_reintento_de_venta_pendiente_no_verifica_ni_revierte():
+    """Almacén registró la venta pero la respuesta no llegó (PENDIENTE). El reintento no debe
+    verificar stock (vería su propio descuento) ni revertir el stock local."""
+    repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
+    almacen = AlmacenMock({"P-001": 0})
+    almacen.registradas.append("F001-00000001")  # ya descontada allá
+    ventas = VentaAlmacenRepoMock()
+    ventas.guardar(1, EstadoVentaAlmacen.PENDIENTE, "timeout")
+
+    reg = registrar_y_guardar(repo, almacen, ventas, _factura([(1, 3)]))
+
+    assert reg.estado == EstadoVentaAlmacen.REGISTRADA
+    assert almacen.verificaciones == 0
+    assert repo.ajustes == []
+
+
+def test_venta_rechazada_es_final_y_no_revierte_dos_veces():
+    repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
+    almacen = AlmacenMock({"P-001": 0})
+    ventas = VentaAlmacenRepoMock()
+    factura = _factura([(1, 3)])
+
+    primero = registrar_y_guardar(repo, almacen, ventas, factura)
+    segundo = registrar_y_guardar(repo, almacen, ventas, factura)
+    tercero = registrar_y_guardar(repo, almacen, ventas, factura)
+
+    assert primero.estado == segundo.estado == tercero.estado == EstadoVentaAlmacen.RECHAZADA
+    assert repo.ajustes == [(1, 3, "REVERSION_ALMACEN_STOCK")]  # una sola vez
+
+
+def test_reintento_pendiente_que_almacen_rechaza_revierte_una_vez():
+    repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
+    almacen = AlmacenMock({"P-001": 0})  # no estaba registrada y ya no alcanza
+    ventas = VentaAlmacenRepoMock()
+    ventas.guardar(1, EstadoVentaAlmacen.PENDIENTE, "timeout")
+    factura = _factura([(1, 3)])
+
+    assert registrar_y_guardar(repo, almacen, ventas, factura).estado == EstadoVentaAlmacen.RECHAZADA
+    registrar_y_guardar(repo, almacen, ventas, factura)
+    assert repo.ajustes == [(1, 3, "REVERSION_ALMACEN_STOCK")]
+
+
+# ---------- Devolución de stock por nota de crédito ----------
+def _nota(motivo: str = "07", items: list[tuple[int, int]] = ((1, 2),), tipo: str = "CREDITO"):
+    from app.domain.entities.nota import LineaNota, Nota
+
+    lineas = [
+        LineaNota(producto_id=pid, codigo=f"P-{pid:03d}", descripcion="x", cantidad=cant,
+                  valor_unitario=Decimal("10"), valor_venta=Decimal("10") * cant, igv=Decimal("1.8") * cant,
+                  isc=Decimal("0"), icbper=Decimal("0"), gravado_igv=True, tasa_igv=Decimal("0.18"),
+                  tasa_isc=Decimal("0"), icbper_unitario=Decimal("0"))
+        for pid, cant in items
+    ]
+    return Nota(id=7, factura_id=1, tipo=tipo, serie="FC01", numero="00000003", fecha=None, moneda="PEN",
+                motivo_codigo=motivo, motivo_descripcion="x", subtotal=Decimal("0"), igv=Decimal("0"),
+                isc=Decimal("0"), icbper=Decimal("0"), total=Decimal("0"), estado="EMITIDA", lineas=lineas)
+
+
+def test_devolucion_por_item_vuelve_al_stock_local_y_al_almacen():
+    from app.domain.services.venta_almacen_service import devolver_stock_por_nota
+
+    repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
+    almacen = AlmacenMock({"P-001": 5})
+    ventas = VentaAlmacenRepoMock()
+    ventas.guardar(1, EstadoVentaAlmacen.REGISTRADA, "ok")
+
+    r = devolver_stock_por_nota(repo, almacen, ventas, _factura([(1, 3)]), _nota("07", [(1, 2)]))
+
+    assert r.estado == EstadoVentaAlmacen.REGISTRADA
+    assert repo.ajustes == [(1, 2, "NOTA_CREDITO FC01-00000003")]
+    assert almacen.devoluciones == [("F001-00000001", "FC01-00000003", [("P-001", 2)])]
+
+
+def test_devolucion_con_venta_rechazada_no_suma_stock_otra_vez():
+    from app.domain.services.venta_almacen_service import devolver_stock_por_nota
+
+    repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
+    almacen = AlmacenMock({"P-001": 5})
+    ventas = VentaAlmacenRepoMock()
+    ventas.guardar(1, EstadoVentaAlmacen.RECHAZADA, "sin stock; stock local revertido")
+
+    r = devolver_stock_por_nota(repo, almacen, ventas, _factura([(1, 3)]), _nota("01", [(1, 3)]))
+
+    assert r.estado == EstadoVentaAlmacen.NO_APLICA
+    assert repo.ajustes == []
+    assert almacen.devoluciones == []
+
+
+def test_devolucion_con_venta_pendiente_devuelve_local_y_deja_almacen_pendiente():
+    from app.domain.services.venta_almacen_service import devolver_stock_por_nota
+
+    repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
+    almacen = AlmacenMock({"P-001": 5})
+    ventas = VentaAlmacenRepoMock()
+    ventas.guardar(1, EstadoVentaAlmacen.PENDIENTE, "timeout")
+
+    r = devolver_stock_por_nota(repo, almacen, ventas, _factura([(1, 3)]), _nota("07", [(1, 1)]))
+
+    assert r.estado == EstadoVentaAlmacen.PENDIENTE
+    assert repo.ajustes == [(1, 1, "NOTA_CREDITO FC01-00000003")]
+    assert almacen.devoluciones == []
+
+
+@pytest.mark.parametrize("motivo, tipo", [("09", "CREDITO"), ("04", "CREDITO"), ("01", "DEBITO")])
+def test_notas_que_no_devuelven_mercaderia_no_mueven_stock(motivo, tipo):
+    from app.domain.services.venta_almacen_service import devolver_stock_por_nota
+
+    repo = ProductoRepoMock({1: _producto(1, "P-001", "Producto 1")})
+    almacen = AlmacenMock({"P-001": 5})
+    ventas = VentaAlmacenRepoMock()
+    ventas.guardar(1, EstadoVentaAlmacen.REGISTRADA, "ok")
+
+    r = devolver_stock_por_nota(repo, almacen, ventas, _factura([(1, 3)]), _nota(motivo, [(1, 1)], tipo))
+
+    assert r.estado == EstadoVentaAlmacen.NO_APLICA
+    assert repo.ajustes == [] and almacen.devoluciones == []
+
+
+# ---------- Almacén simulado ----------
+def _linea(ref: str, cantidad: int):
+    from app.domain.entities.almacen import LineaAlmacen
+    return LineaAlmacen(ref, cantidad)
+
+
+def test_almacen_simulado_devuelve_parcial_idempotente_y_sin_pasarse():
+    from app.infrastructure.almacen.memoria import AlmacenMemoria
+
+    a = AlmacenMemoria()
+    inicial = a._stock["BEB-001"]
+    a.registrar_venta("F001-1", [_linea("BEB-001", 5)])
+    a.devolver_venta("F001-1", "FC01-1", [_linea("BEB-001", 2)])
+    a.devolver_venta("F001-1", "FC01-1", [_linea("BEB-001", 2)])  # misma nota: no suma otra vez
+    assert a._stock["BEB-001"] == inicial - 3
+
+    with pytest.raises(AlmacenRechazoError):
+        a.devolver_venta("F001-1", "FC01-2", [_linea("BEB-001", 4)])  # quedan 3 por devolver
+
+    a.anular_venta("F001-1")  # reingresa solo lo que faltaba
+    assert a._stock["BEB-001"] == inicial

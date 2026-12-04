@@ -53,6 +53,15 @@ class AlmacenPort(ABC):
         """
         ...
 
+    @abstractmethod
+    def devolver_venta(self, referencia: str, nota: str, lineas: List[LineaAlmacen]) -> None:
+        """
+        Reingresa parte (o todo) de una venta registrada por una nota de crédito.
+        Idempotente por (`referencia`, `nota`); Almacén rechaza devolver más de lo
+        vendido. Lanza AlmacenNoDisponibleError o AlmacenRechazoError.
+        """
+        ...
+
 
 class VentaAlmacenRepository(ABC):
     @abstractmethod

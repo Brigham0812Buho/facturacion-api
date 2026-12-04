@@ -24,6 +24,7 @@ from typing import Iterable, List
 from app.domain.entities.almacen import EstadoVentaAlmacen, LineaAlmacen, RegistroVentaAlmacen
 from app.domain.entities.factura import Factura
 from app.domain.entities.factura_item import LineaFactura
+from app.domain.entities.nota import MOTIVOS_CREDITO_DEVOLUCION, TIPO_CREDITO, Nota
 from app.domain.exceptions import InsufficientStockError
 from app.domain.ports.almacen_port import (
     AlmacenNoDisponibleError,
@@ -93,7 +94,14 @@ def _revertir_stock_local(repo: ProductoRepository, lineas: Iterable[LineaFactur
 
 
 def registrar_venta_en_almacen(repo: ProductoRepository, almacen: AlmacenPort,
-                               factura: Factura) -> ResultadoVentaAlmacen:
+                               factura: Factura, *, verificar_antes: bool = True) -> ResultadoVentaAlmacen:
+    """
+    `verificar_antes` solo en el primer intento. En un reintento (venta PENDIENTE)
+    Almacén pudo haber registrado ya la venta aunque la respuesta no llegara: la
+    verificación vería su propio descuento, daría «no alcanza» y revertiría el stock
+    local de una venta hecha. Se llama directo a registrar, que es idempotente por
+    referencia en Almacén.
+    """
     if not almacen.configurado:
         return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "Almacén no configurado")
     lineas = [LineaFactura(i.producto_id, i.cantidad) for i in factura.items]
@@ -102,12 +110,13 @@ def registrar_venta_en_almacen(repo: ProductoRepository, almacen: AlmacenPort,
         return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "Ningún producto está enlazado a Almacén")
 
     # --- Doble verificación justo antes de descuento en Almacén ---
-    try:
-        verificar_stock_en_almacen(repo, almacen, lineas)
-    except InsufficientStockError as e:
-        # Ya no alcanza en Almacén: revertir stock local y abortar.
-        _revertir_stock_local(repo, lineas)
-        raise
+    if verificar_antes:
+        try:
+            verificar_stock_en_almacen(repo, almacen, lineas)
+        except InsufficientStockError:
+            # Ya no alcanza en Almacén: revertir stock local y abortar.
+            _revertir_stock_local(repo, lineas)
+            raise
 
     referencia = factura.numero_completo or f"FACT-{factura.id}"
     try:
@@ -128,22 +137,83 @@ def registrar_venta_en_almacen(repo: ProductoRepository, almacen: AlmacenPort,
 def registrar_y_guardar(productos: ProductoRepository, almacen: AlmacenPort,
                         ventas: VentaAlmacenRepository, factura: Factura) -> RegistroVentaAlmacen:
     """
-    Registra la venta en Almacén y guarda el resultado. Si ya estaba
-    REGISTRADA no vuelve a llamar a Almacén (aunque allá también es idempotente).
-    Si Almacén rechaza por stock insuficiente, se revierte el stock local,
-    se guarda RECHAZADA en InvoiceAlmacen y se propaga InsufficientStockError
-    para que el router devuelva 409.
+    Registra la venta en Almacén y guarda el resultado. Seguro de repetir:
+
+    - REGISTRADA o RECHAZADA son finales: se devuelven sin llamar a Almacén. En
+      RECHAZADA el stock local ya se revirtió una vez; reintentar lo revertiría otra.
+    - PENDIENTE se reintenta sin la verificación previa (ver registrar_venta_en_almacen).
+    - Si Almacén rechaza por stock, se revierte el stock local, se guarda RECHAZADA
+      y se devuelve ese registro. No se lanza error: la factura ya existe y está
+      numerada; un 409 haría creer al cliente que no se emitió y la repetiría.
     """
     actual = ventas.obtener(factura.id)
-    if actual is not None and actual.estado == EstadoVentaAlmacen.REGISTRADA:
+    if actual is not None and actual.estado in (EstadoVentaAlmacen.REGISTRADA, EstadoVentaAlmacen.RECHAZADA):
         return actual
     try:
-        resultado = registrar_venta_en_almacen(productos, almacen, factura)
-    except InsufficientStockError:
-        # Almacén rechazó por stock insuficiente: el stock local ya se revirtió
-        # dentro de registrar_venta_en_almacen. Guardamos RECHAZADA para
-        # trazabilidad y propagamos para que el router devuelva 409.
-        ventas.guardar(factura.id, EstadoVentaAlmacen.RECHAZADA,
-                       "Stock insuficiente en Almacén; stock local revertido")
-        raise
+        resultado = registrar_venta_en_almacen(productos, almacen, factura, verificar_antes=actual is None)
+    except InsufficientStockError as e:
+        # El stock local ya se revirtió dentro de registrar_venta_en_almacen.
+        return ventas.guardar(factura.id, EstadoVentaAlmacen.RECHAZADA,
+                              f"{e}; stock local revertido")
     return ventas.guardar(factura.id, resultado.estado, resultado.mensaje)
+
+
+# ---------------------------------------------------------------- notas de crédito
+def devolver_en_almacen(productos: ProductoRepository, almacen: AlmacenPort,
+                        ventas: VentaAlmacenRepository, factura: Factura, nota: Nota) -> ResultadoVentaAlmacen:
+    """
+    Reingresa en Almacén lo que devuelve una nota de crédito. Solo si la venta quedó
+    REGISTRADA allá; es idempotente por nota (Almacén no reingresa dos veces la misma),
+    así que se puede reintentar con POST /notas/{id}/devolver-almacen.
+    """
+    if not almacen.configurado:
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "Almacén no configurado")
+    registro = ventas.obtener(factura.id)
+    if registro is None or registro.estado in (EstadoVentaAlmacen.NO_APLICA, EstadoVentaAlmacen.RECHAZADA):
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "La venta no descontó stock en Almacén")
+    if registro.estado != EstadoVentaAlmacen.REGISTRADA:
+        return ResultadoVentaAlmacen(
+            EstadoVentaAlmacen.PENDIENTE,
+            "La venta aún no se registró en Almacén; regístrala y luego reintenta la devolución",
+        )
+    enlazadas = _enlazadas(productos, _lineas_devueltas(nota))
+    if not enlazadas:
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "Ningún producto devuelto está enlazado a Almacén")
+    referencia = factura.numero_completo or f"FACT-{factura.id}"
+    numero_nota = f"{nota.serie}-{nota.numero}"
+    try:
+        almacen.devolver_venta(referencia, numero_nota, [l for l, _ in enlazadas])
+    except AlmacenNoDisponibleError as e:
+        logger.warning("Devolución %s no registrada en Almacén (pendiente): %s", numero_nota, e)
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.PENDIENTE, "Almacén no respondió; reintenta la devolución")
+    except AlmacenRechazoError as e:
+        logger.error("Almacén rechazó la devolución %s (%s): %s", numero_nota, e.codigo, e)
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.RECHAZADA, f"{e.codigo}: {e}")
+    return ResultadoVentaAlmacen(EstadoVentaAlmacen.REGISTRADA, f"Stock reingresado en Almacén ({numero_nota})")
+
+
+def devolver_stock_por_nota(productos: ProductoRepository, almacen: AlmacenPort,
+                            ventas: VentaAlmacenRepository, factura: Factura, nota: Nota) -> ResultadoVentaAlmacen:
+    """
+    Devuelve al stock lo que acredita una nota de crédito por anulación o devolución
+    (motivos 01, 02, 06 y 07): primero el stock local, luego Almacén. Las notas por
+    monto (descuentos, ajustes) no mueven stock. Si la venta quedó RECHAZADA en
+    Almacén el stock local ya se había revertido entonces, y no se vuelve a sumar.
+    """
+    if nota.tipo != TIPO_CREDITO or nota.motivo_codigo not in MOTIVOS_CREDITO_DEVOLUCION:
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "La nota no devuelve mercadería")
+    lineas = _lineas_devueltas(nota)
+    if not lineas:
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA, "La nota no tiene productos")
+    registro = ventas.obtener(factura.id)
+    if registro is not None and registro.estado == EstadoVentaAlmacen.RECHAZADA:
+        return ResultadoVentaAlmacen(EstadoVentaAlmacen.NO_APLICA,
+                                     "La venta no descontó stock (Almacén la rechazó); no hay nada que devolver")
+    numero_nota = f"{nota.serie}-{nota.numero}"
+    for linea in agrupar_lineas(lineas):
+        productos.ajustar_stock(linea.producto_id, linea.cantidad, f"NOTA_CREDITO {numero_nota}")
+    return devolver_en_almacen(productos, almacen, ventas, factura, nota)
+
+
+def _lineas_devueltas(nota: Nota) -> List[LineaFactura]:
+    return [LineaFactura(l.producto_id, l.cantidad) for l in nota.lineas if l.producto_id is not None]

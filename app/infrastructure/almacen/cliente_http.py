@@ -7,11 +7,13 @@ Con ALMACEN_URL = {base}/integracion (p. ej. http://localhost:8001/integracion):
                                             icbper_unit, activo, stock, stock_ventas}]
     POST /stock/verificar  {items:[{ref,cantidad}]} -> {alcanza, items:[{ref, solicitado, disponible, alcanza}]}
     POST /ventas           {referencia, items:[{ref,cantidad}]} -> 201 (idempotente por referencia)
+    POST /ventas/{ref}/devoluciones {nota, items:[{ref,cantidad}]} -> 201 (idempotente por nota)
 Autenticación: header X-API-Key = ALMACEN_API_KEY.
 Errores: {"detail": {"code", "message"}}.
 """
 import logging
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
 
 import httpx
 
@@ -91,6 +93,9 @@ class AlmacenNoConfigurado(AlmacenPort):
     def anular_venta(self, referencia):
         raise AlmacenNoDisponibleError("ALMACEN_URL no está configurada")
 
+    def devolver_venta(self, referencia, nota, lineas):
+        raise AlmacenNoDisponibleError("ALMACEN_URL no está configurada")
+
 
 class AlmacenHttp(AlmacenPort):
     configurado = True
@@ -161,4 +166,10 @@ class AlmacenHttp(AlmacenPort):
         })
 
     def anular_venta(self, referencia):
-        self._pedir("POST", f"/ventas/{referencia}/anular")
+        self._pedir("POST", f"/ventas/{quote(referencia, safe='')}/anular")
+
+    def devolver_venta(self, referencia, nota, lineas):
+        self._pedir("POST", f"/ventas/{quote(referencia, safe='')}/devoluciones", json={
+            "nota": nota,
+            "items": [{"ref": l.ref, "cantidad": l.cantidad} for l in lineas],
+        })

@@ -6,7 +6,14 @@ from typing import List, Optional
 from sqlalchemy import Integer, cast, func
 from sqlalchemy.orm import Session, joinedload
 
-from app.domain.entities.nota import FacturaParaNota, LineaFacturaParaNota, LineaNota, Nota, NotaElectronica
+from app.domain.entities.nota import (
+    FACTURA_ANULADA,
+    FacturaParaNota,
+    LineaFacturaParaNota,
+    LineaNota,
+    Nota,
+    NotaElectronica,
+)
 from app.domain.entities.sunat import EstadoComprobanteSunat, ResultadoSunat
 from app.domain.ports.nota_port import NotaRepository
 from app.infrastructure.sunat.ubl import hora_peru
@@ -36,7 +43,11 @@ class SQLAlchemyNotaRepo(NotaRepository):
         )
         return f"{(maximo or 0) + 1:08d}"
 
-    def crear(self, nota: Nota) -> Nota:
+    def crear(self, nota: Nota, *, anular_factura: bool = False) -> Nota:
+        if anular_factura:
+            factura = self.db.get(ORMFactura, nota.factura_id)
+            if factura is not None:
+                factura.estado = FACTURA_ANULADA
         fila = ORMNota(
             factura_id=nota.factura_id,
             tipo=nota.tipo,
@@ -131,6 +142,7 @@ class SQLAlchemyNotaRepo(NotaRepository):
             moneda=f.moneda or "PEN",
             total=f.total,
             lineas=lineas,
+            estado=f.estado or "ISSUED",
         )
 
     def cargar_nota_electronica(self, nota_id: int) -> Optional[NotaElectronica]:

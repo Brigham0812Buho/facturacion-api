@@ -35,6 +35,15 @@ MOTIVOS_DEBITO: dict[str, str] = {
 }
 
 
+# Motivos de crédito que devuelven la mercadería al stock (local y Almacén).
+MOTIVOS_CREDITO_DEVOLUCION = frozenset({"01", "02", "06", "07"})
+# Motivos que anulan la operación completa: la nota cubre toda la factura y la
+# deja ANULADA (ya no admite más notas).
+MOTIVOS_CREDITO_TOTAL = frozenset({"01", "02", "06"})
+MOTIVO_DEVOLUCION_POR_ITEM = "07"
+FACTURA_ANULADA = "ANULADA"
+
+
 def motivos(tipo: str) -> dict[str, str]:
     return MOTIVOS_CREDITO if tipo == TIPO_CREDITO else MOTIVOS_DEBITO
 
@@ -105,6 +114,7 @@ class FacturaParaNota:
     moneda: str
     total: Decimal
     lineas: List[LineaFacturaParaNota]
+    estado: str = "ISSUED"
 
 
 @dataclass(frozen=True)
